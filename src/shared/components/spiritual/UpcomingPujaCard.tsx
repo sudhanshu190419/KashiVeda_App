@@ -39,6 +39,8 @@ export interface UpcomingPujaCardProps {
   onActionPress?: () => void;
   /** Label for primary action button */
   actionLabel?: string;
+  /** Small helper/notice line under the action area (for example an expired payment window) */
+  noticeText?: string;
   /** Container style overrides */
   style?: StyleProp<ViewStyle>;
   /** Accessibility / test identifier */
@@ -68,6 +70,7 @@ export const UpcomingPujaCard: React.FC<UpcomingPujaCardProps> = ({
   onPress,
   onActionPress,
   actionLabel,
+  noticeText,
   style,
   testID = 'upcoming-puja-card',
 }) => {
@@ -115,7 +118,10 @@ export const UpcomingPujaCard: React.FC<UpcomingPujaCardProps> = ({
             {modeText}
           </VText>
         </View>
-        <LiveStatusPill status={status} />
+        <LiveStatusPill
+          status={status}
+          testID={status === 'completed' ? 'completed-badge' : undefined}
+        />
       </View>
 
       {/* Main Ritual Title */}
@@ -186,6 +192,17 @@ export const UpcomingPujaCard: React.FC<UpcomingPujaCardProps> = ({
           />
         </View>
       ) : null}
+
+      {noticeText ? (
+        <VText
+          variant="caption"
+          color="warningFg"
+          style={styles.noticeText}
+          testID={`${testID}-notice`}
+        >
+          {noticeText}
+        </VText>
+      ) : null}
     </VCard>
   );
 };
@@ -234,5 +251,8 @@ const styles = StyleSheet.create({
   },
   actionContainer: {
     marginTop: 4,
+  },
+  noticeText: {
+    marginTop: 8,
   },
 });

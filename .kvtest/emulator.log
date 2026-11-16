@@ -1,0 +1,224 @@
+INFO         | Android emulator version 35.5.10.0 (build_id 13402964) (CL:N/A)
+INFO         | Graphics backend: gfxstream
+INFO         | Found systemPath C:\Users\Sudhanshu\AppData\Local\Android\Sdk\system-images\android-34\google_apis_playstore\x86_64\
+I1114 00:20:47.115968    6848 opengles.cpp:285] android_startOpenglesRenderer: gpu info
+I1114 00:20:47.116070    6848 opengles.cpp:286] GPU #1
+  Make: 10de
+  Model: NVIDIA GeForce GTX 1650
+  Device ID: 1f9d
+
+INFO         | IPv4 server found: 192.168.29.1
+INFO         | Ignore IPv6 address: a8b9:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Ignore IPv6 address: a8b9:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Ignore IPv6 address: a8b9:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Ignore IPv6 address: c8d4:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Ignore IPv6 address: c8d4:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Ignore IPv6 address: c8d4:f8b:9b02:0:20b4:f8b:9b02:0
+INFO         | Checking system compatibility:
+INFO         |   Checking: hasCompatibleHypervisor
+INFO         |      Ok: Hypervisor compatibility to run avd: `Pixel_6a` are met
+INFO         |   Checking: hasSufficientSystem
+INFO         |      Ok: System requirements to run avd: `Pixel_6a` are met
+INFO         |   Checking: hasSufficientHwGpu
+INFO         |      Ok: Hardware GPU requirements to run avd: `Pixel_6a` are passed
+INFO         |   Checking: hasSufficientDiskSpace
+INFO         |      Ok: Disk space requirements to run avd: `Pixel_6a` are met
+INFO         | Critical: Failed to load opengl32sw (The specified module could not be found.) (:0, )
+INFO         | Warning: Software OpenGL failed. Falling back to system OpenGL. (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_btn_xr_environment_living_room_day_clicked() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_btn_xr_environment_living_room_night_clicked() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_new_posture_requested(int) (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_dismiss_posture_selection_dialog() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_new_resizable_requested(PresetEmulatorSizeType) (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_dismiss_resizable_dialog() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_xr_environment_mode_changed(int) (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_dismiss_xr_environment_mode_dialog() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_xr_input_mode_changed(int) (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_dismiss_xr_input_mode_dialog() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_sleep_timer_done() (:0, )
+INFO         | Warning: QMetaObject::connectSlotsByName: No matching signal for on_unfold_timer_done() (:0, )
+INFO         | Storing crashdata in: C:\Users\SUDHAN~1\AppData\Local\Temp\\AndroidEmulator\emu-crash-35.5.10.db, detection is enabled for process: 15020
+INFO         | Guest Driver: Auto (ext controls)
+library_mode swiftshader_indirect gpu mode swiftshader_indirect
+INFO         | Initializing hardware OpenGLES emulation support
+INFO         | HealthMonitor disabled.
+INFO         | initIcdPaths: ICD set to 'swiftshader', using Swiftshader ICD
+INFO         | Setting ICD filenames for the loader = C:\Users\Sudhanshu\AppData\Local\Android\Sdk\emulator\qemu\windows-x86_64\lib64\vulkan\vk_swiftshader_icd.json;C:\Users\Sudhanshu\AppData\Local\Android\Sdk\emulator\lib64\vulkan\vk_swiftshader_icd.json
+INFO         | SharedLibrary::open for [vulkan-1.dll]
+
+INFO         | SharedLibrary::open for [vulkan-1.dll]: not found in map, open for the first time
+
+INFO         | SharedLibrary::open for [vulkan-1.dll] (win32): call LoadLibraryA
+
+INFO         | SharedLibrary::open succeeded for [vulkan-1.dll]. File name: [C:\WINDOWS\SYSTEM32\vulkan-1.dll]
+
+INFO         | Added library: vulkan-1.dll
+INFO         | Selecting Vulkan device: SwiftShader Device (LLVM 10.0.0), Version: 1.2.0
+INFO         | SharedLibrary::open for [libGLESv2.dll]: not found in map, open for the first time
+
+INFO         | SharedLibrary::open for [libGLESv2.dll] (win32): call LoadLibraryA
+
+INFO         | SharedLibrary::open succeeded for [libGLESI1114 00:20:47.536653    6848 userspace-boot-properties.cpp:741] Userspace boot properties:
+I1114 00:20:47.536697    6848 userspace-boot-properties.cpp:745]   androidboot.boot_devices=pci0000:00/0000:00:03.0 pci0000:00/0000:00:06.0
+I1114 00:20:47.536711    6848 userspace-boot-properties.cpp:745]   androidboot.dalvik.vm.heapsize=512m
+I1114 00:20:47.536718    6848 userspace-boot-properties.cpp:745]   androidboot.debug.hwui.renderer=skiagl
+I1114 00:20:47.536724    6848 userspace-boot-properties.cpp:745]   androidboot.debug.sf.nobootanimation=1
+I1114 00:20:47.536731    6848 userspace-boot-properties.cpp:745]   androidboot.hardware=ranchu
+I1114 00:20:47.536736    6848 userspace-boot-properties.cpp:745]   androidboot.hardware.gltransport=pipe
+I1114 00:20:47.536743    6848 userspace-boot-properties.cpp:745]   androidboot.hardware.vulkan=ranchu
+I1114 00:20:47.536749    6848 userspace-boot-properties.cpp:745]   androidboot.logcat=*:V
+I1114 00:20:47.536755    6848 userspace-boot-properties.cpp:745]   androidboot.opengles.version=196608
+I1114 00:20:47.536761    6848 userspace-boot-properties.cpp:745]   androidboot.qemu=1
+I1114 00:20:47.536768    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.adb.pubkey=QAAAACu2Ir99pyWZ8ENmpeWBC/Zxhzso3hTzlupFPCIQuxMcMtfrjCZAS8PxhvvOIYUtMADUleKgf2vD907b7KP7aEeAqCJloySZW77JepmsKw2YgwOiByQPC17EdGY0UpryYlfZXNSkeMkKgFCn5fnbYnTbRJr7WR1F0f6WtjDkX2mCfxCkBiFFWwfVL1Pck5YdtOMUyqVq0s6j8kF6ohKWbcaKYuAjhDTnYftXI49m0BU2eRRb/iJsrB6zQIRya0VBt+An902PaV2dzrScNDZMfPcBekMlvVJjDC4IZTS6JelE0DAHM5nlUrXnecX04Kb3XIYWiCmsGr3Bik1GCkuQ59/d6nS9quOzgkzRyuq3Dm/sMdR/wy4sVjqzXpEYqLDaSQ/KNCZgVQn5+WuexAFp7SZfdWopydM6Yz/zswViz7++N8+iszV92kjynms0/1OnloBYMkYG9CZiLu6mAfWJ5nHgt6agl4LwrJ6PaJTpNNbz0smR+FKkZTCauFHXnCqGLNcnMT1humPETOynU/xDvkL7mBPH5b4J8QrHJhfs4FkeWEhY6jK3izTGdwoMRlsOUmKItRcwr3W+T8TyVk7rFGzf20v7fNXhcQGOdwFFFMVdb4oT6zffGHGfF1Ud0L2kQDjPs8myW238UZwxRp2Xh5EKkSfbssZ5t7LFHewdrq3VQ1HxjAEAAQA= @unknown
+I1114 00:20:47.536776    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.avd_name=Pixel_6a
+I1114 00:20:47.536782    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.camera_hq_edge_processing=0
+I1114 00:20:47.536789    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.camera_protocol_ver=1
+I1114 00:20:47.536794    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.cpuvulkan.version=4202496
+I1114 00:20:47.536800    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.gltransport.drawFlushInterval=800
+I1114 00:20:47.536806    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.gltransport.name=pipe
+I1114 00:20:47.536812    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.hwcodec.avcdec=2
+I1114 00:20:47.536818    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.hwcodec.hevcdec=2
+I1114 00:20:47.536824    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.hwcodec.vpxdec=2
+I1114 00:20:47.536830    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.settings.system.screen_off_timeout=2147483647
+I1114 00:20:47.536836    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.virtiowifi=1
+I1114 00:20:47.536841    6848 userspace-boot-properties.cpp:745]   androidboot.qemu.vsync=60
+I1114 00:20:47.536847    6848 userspace-boot-properties.cpp:745]   androidboot.serialno=EMULATOR35X5X10X0
+I1114 00:20:47.536853    6848 userspace-boot-properties.cpp:745]   androidboot.vbmeta.digest=01574858046822a5332e63c9ade783384050332d37fd75d96b718bc1c0f2887a
+I1114 00:20:47.536859    6848 userspace-boot-properties.cpp:745]   androidboot.vbmeta.hash_alg=sha256
+I1114 00:20:47.536923    6848 userspace-boot-properties.cpp:745]   androidboot.vbmeta.size=6720
+I1114 00:20:47.536931    6848 userspace-boot-properties.cpp:745]   androidboot.veritymode=enforcing
+v2.dll]. File name: [C:\Users\Sudhanshu\AppData\Local\Android\Sdk\emulator\lib64\gles_swiftshader\libGLESv2.dll]
+
+INFO         | SharedLibrary::open for [libEGL.dll]: not found in map, open for the first time
+
+INFO         | SharedLibrary::open for [libEGL.dll] (win32): call LoadLibraryA
+
+INFO         | SharedLibrary::open succeeded for [libEGL.dll]. File name: [C:\Users\Sudhanshu\AppData\Local\Android\Sdk\emulator\lib64\gles_swiftshader\libEGL.dll]
+
+INFO         | Initializing VkEmulation features:
+INFO         |     glInteropSupported: false
+INFO         |     useDeferredCommands: true
+INFO         |     createResourceWithRequirements: true
+INFO         |     useVulkanComposition: false
+INFO         |     useVulkanNativeSwapchain: false
+INFO         |     enable guestRenderDoc: false
+INFO         |     ASTC LDR emulation mode: 2
+INFO         |     enable ETC2 emulation: true
+INFO         |     enable Ycbcr emulation: false
+INFO         |     guestVulkanOnly: false
+INFO         |     useDedicatedAllocations: false
+INFO         | Graphics Adapter Vendor Google (Google Inc.)
+INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (Google SwiftShader)
+INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)
+INFO         | Graphics API Extensions GL_OES_EGL_sync GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_depth24 GL_OES_depth32 GL_OES_element_index_uint GL_OES_texture_float GL_OES_texture_float_linear GL_OES_compressed_paletted_texture GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth_texture GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_packed_depth_stencil GL_OES_vertex_half_float GL_OES_standard_derivatives GL_OES_texture_npot GL_OES_rgb8_rgba8 GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_texture_format_BGRA8888 GL_APPLE_texture_format_BGRA8888 
+INFO         | Graphics Device Extensions N/A
+INFO         | Sending adb public key [QAAAACu2Ir99pyWZ8ENmpeWBC/Zxhzso3hTzlupFPCIQuxMcMtfrjCZAS8PxhvvOIYUtMADUleKgf2vD907b7KP7aEeAqCJloySZW77JepmsKw2YgwOiByQPC17EdGY0UpryYlfZXNSkeMkKgFCn5fnbYnTbRJr7WR1F0f6WtjDkX2mCfxCkBiFFWwfVL1Pck5YdtOMUyqVq0s6j8kF6ohKWbcaKYuAjhDTnYftXI49m0BU2eRRb/iJsrB6zQIRya0VBt+An902PaV2dzrScNDZMfPcBekMlvVJjDC4IZTS6JelE0DAHM5nlUrXnecX04Kb3XIYWiCmsGr3Bik1GCkuQ59/d6nS9quOzgkzRyuq3Dm/sMdR/wy4sVjqzXpEYqLDaSQ/KNCZgVQn5+WuexAFp7SZfdWopydM6Yz/zswViz7++N8+iszV92kjynms0/1OnloBYMkYG9CZiLu6mAfWJ5nHgt6agl4LwrJ6PaJTpNNbz0smR+FKkZTCauFHXnCqGLNcnMT1humPETOynU/xDvkL7mBPH5b4J8QrHJhfs4FkeWEhY6jK3izTGdwoMRlsOUmKItRcwr3W+T8TyVk7rFGzf20v7fNXhcQGOdwFFFMVdb4oT6zffGHGfF1Ud0L2kQDjPs8myW238UZwxRp2Xh5EKkSfbssZ5t7LFHewdrq3VQ1HxjAEAAQA= @unknown]
+WHPX on Windows 10.0.26300 detected.
+Windows Hypervisor Platform accelerator is operational
+netsimd I 11-13 18:50:47.664 daemon\src\rust_main.rs:98 - netsim artifacts path: "C:\\Users\\SUDHAN~1\\AppData\\Local\\Temp\\netsimd"
+netsimd I 11-13 18:50:47.666 daemon\src\rust_main.rs:101 - NetsimdArgs {
+    fd_startup_str: None,
+    no_cli_ui: true,
+    no_web_ui: true,
+    pcap: false,
+    disable_address_reuse: false,
+    hci_port: None,
+    connector_instance: None,
+    instance: None,
+    logtostderr: false,
+    dev: false,
+    forward_host_mdns: false,
+    vsock: None,
+    config: None,
+    host_dns: Some(
+        "192.168.29.1,2405:201:4044:4139::c0a8:1d01",
+    ),
+    http_proxy: None,
+    wifi_tap: None,
+    wifi: None,
+    test_beacons: false,
+    no_test_beacons: false,
+    no_shutdown: false,
+    verbose: false,
+    version: false,
+}
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 0]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 2]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 3]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 4]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 5]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 6]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 7]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 8]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 9]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 13]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 15]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 16]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 23]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 24]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 0]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 2]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 3]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 4]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 5]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 6]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 7]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 8]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 9]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 13]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 15]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 16]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 23]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 24]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 0]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 2]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 3]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 4]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 5]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 6]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 7]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 8]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 9]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 13]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 15]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 16]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 23]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 24]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 0]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 2]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 3]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 4]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 5]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 6]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 7]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 8]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 9]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 13]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 15]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 16]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 23]
+host doesn't support requested feature: CPUID.80000001H:EDX [bit 24]
+INFO         | Monitoring duration of emulator setup.
+WARNING      | The emulator now requires a signed jwt token for gRPC access! Use the -grpc flag if you really want an open unprotected grpc port
+INFO         | Using security allow list from: C:\Users\Sudhanshu\AppData\Local\Android\Sdk\emulator\lib\emulator_access.json
+WARNING      | *** Basic token auth should only be used by android-studio ***
+INFO         | The active JSON Web Key Sets can be found here: C:\Users\Sudhanshu\AppData\Local\Temp\avd\running\15020\jwks\75d47d4f-4fa6-4036-92d3-0c16732f0c53\active.jwk
+INFO         | Scanning C:\Users\Sudhanshu\AppData\Local\Temp\avd\running\15020\jwks\75d47d4f-4fa6-4036-92d3-0c16732f0c53 for jwk keys.
+INFO         | Started GRPC server at 127.0.0.1:8554, security: Local, auth: +token
+INFO         | Advertising in: C:\Users\Sudhanshu\AppData\Local\Temp\avd\running\pid_15020.ini
+INFO         | Setting display: 0 configuration to: 1080x2400, dpi: 420x420 
+INFO         | setDisplayActiveConfig 0
+INFO         | Checking system compatibility:
+INFO         |   Checking: hasCompatibleHypervisor
+INFO         |      Ok: Hypervisor compatibility to run avd: `Pixel_6a` are met
+INFO         |   Checking: hasSufficientSystem
+INFO         |      Ok: System requirements to run avd: `Pixel_6a` are met
+INFO         |   Checking: hasSufficientHwGpu
+INFO         |      Ok: Hardware GPU requirements to run avd: `Pixel_6a` are passed
+INFO         |   Checking: hasSufficientDiskSpace
+INFO         |      Ok: Disk space requirements to run avd: `Pixel_6a` are met
+WARNING      | adb command 'C:\Users\Sudhanshu\AppData\Local\Android\Sdk\platform-tools\adb.exe -e shell am start-foreground-service -e meter on com.android.emulator.radio.config/.MeterService ' failed: 'adb.exe: device offline'
+USER_INFO    | Emulator is performing a full startup. This may take upto two minutes, or more.
+INFO         | Activated packet streamer for bluetooth emulation
+INFO         | Critical: UpdateLayeredWindowIndirect failed for ptDst=(513, -921), size=(375x26), dirty=(375x26 0, 0) (A device attached to the system is not functioning.) (:0, )
+INFO         | Critical: UpdateLayeredWindowIndirect failed for ptDst=(513, -921), size=(375x26), dirty=(375x26 0, 0) (A device attached to the system is not functioning.) (:0, )

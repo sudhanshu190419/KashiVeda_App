@@ -1,0 +1,4 @@
+BEGIN
+SET
+{"status": "cancelled", "net_captured": 0.00, "refund_amount": 0.00, "refund_percent": 0.00, "total_captured": 0.00, "cancellation_id": "270b8d82-6faf-46de-86c3-2ca4d7bad97a", "refundable_base": 0.00, "already_refunded": 0.00, "deduction_amount": 0.00, "refund_base_amount": 0.00}
+COMMIT

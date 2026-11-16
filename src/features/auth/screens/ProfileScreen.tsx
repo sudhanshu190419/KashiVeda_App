@@ -17,6 +17,7 @@ import { useLanguage } from "../../../shared/i18n/index.ts";
 import { useAuth } from "../AuthContext.tsx";
 import { panditApplicationService } from "../../pandit/services/panditApplicationService.ts";
 import { PanditApplication } from "../../pandit/types/application.ts";
+import { useBookingHistory } from "../../booking/hooks/useBookingHistory.ts";
 
 export const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<any>();
@@ -94,6 +95,9 @@ export const ProfileScreen: React.FC = () => {
   const devoteeName = profile?.display_name || (user?.email ? user.email.split("@")[0] : pick("भक्त", "Devotee"));
   const contactText = user?.email || user?.phone || pick("कोई संपर्क विवरण नहीं", "No contact info");
 
+  // Fetch upcoming bookings count for reliable badge indicator in Profile
+  const { totalCount: upcomingBookingsCount } = useBookingHistory("upcoming", 5);
+
   return (
     <ScreenWrapper scrollable background="surfaceBase">
       <AppBar
@@ -142,6 +146,52 @@ export const ProfileScreen: React.FC = () => {
               </View>
             </View>
           </View>
+        </VCard>
+
+        {/* My Activity Section: My Pujas */}
+        <VCard elevation={1} style={styles.activityCard}>
+          <View style={styles.activityHeaderRow}>
+            <VText variant="titleMedium" style={styles.activitySectionTitle}>
+              {pick("मेरी गतिविधियाँ", "My Activity")}
+            </VText>
+            {upcomingBookingsCount > 0 && (
+              <VBadge
+                variant="status"
+                color="brand"
+                label={pick(`${upcomingBookingsCount} आगामी`, `${upcomingBookingsCount} UPCOMING`)}
+              />
+            )}
+          </View>
+          <Pressable
+            onPress={() => navigation.navigate("Bookings")}
+            style={({ pressed }) => [
+              styles.activityItemRow,
+              pressed && { opacity: 0.8 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={pick("मेरी पूजाएं", "My Pujas")}
+            testID="profile-my-pujas-card"
+          >
+            <View style={[styles.activityIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+              <Ionicons
+                name="calendar-outline"
+                size={22}
+                color={colors.brandPrimary}
+              />
+            </View>
+            <View style={styles.activityTextCol}>
+              <VText variant="titleMedium">
+                {pick("मेरी पूजाएं", "My Pujas")}
+              </VText>
+              <VText variant="caption" color={colors.textMuted}>
+                {pick(
+                  "सत्यापित पूजा, दर्शन एवं आगामी अनुष्ठानों का प्रबंधन।",
+                  "Manage your confirmed ceremonies, live darshan, and past rituals."
+                )}
+              </VText>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+          </Pressable>
         </VCard>
 
         {/* App Preferences: Language Switcher & Dual Theme Mode Switcher */}
@@ -526,6 +576,35 @@ const styles = StyleSheet.create({
   userCard: {
     padding: 18,
     marginBottom: 16,
+  },
+  activityCard: {
+    padding: 16,
+    marginBottom: 16,
+  },
+  activityHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  activitySectionTitle: {
+    fontWeight: "700",
+  },
+  activityItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  activityIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 14,
+  },
+  activityTextCol: {
+    flex: 1,
+    marginRight: 8,
   },
   identityRow: {
     flexDirection: "row",

@@ -6,6 +6,14 @@ import { colors, radius, spacing } from "../../../shared/theme/index.ts";
 import { ServiceMode } from "../../discovery/types/discovery.ts";
 import { bookingService } from "../services/bookingService.ts";
 import { CustomerAddress, Temple } from "../types/booking.types.ts";
+import { isGenericHomeLabel } from "../../address/services/addressService.ts";
+import { forwardGeocodeAddress } from "../../address/services/geocodingService.ts";
+import {
+  logHomePujaTrace,
+  maskPincode,
+  roundCoord,
+  shortenId,
+} from "../utils/homePujaTrace.ts";
 
 interface BookingLocationSelectorProps {
   serviceMode: ServiceMode;
@@ -28,14 +36,25 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
 
   // Simple Add Address form state
-  const [label, setLabel] = useState<string>("Home");
+  const [label, setLabel] = useState<string>("Residence");
   const [addressLine1, setAddressLine1] = useState<string>("");
   const [addressLine2, setAddressLine2] = useState<string>("");
-  const [city, setCity] = useState<string>("Varanasi");
-  const [state] = useState<string>("Uttar Pradesh");
-  const [pincode, setPincode] = useState<string>("221001");
+  const [city, setCity] = useState<string>("");
+  const [state, setState] = useState<string>("");
+  const [pincode, setPincode] = useState<string>("");
   const [savingAddress, setSavingAddress] = useState<boolean>(false);
   const [addressError, setAddressError] = useState<string | null>(null);
+
+  const resetAddForm = () => {
+    setShowAddForm(false);
+    setLabel("Residence");
+    setAddressLine1("");
+    setAddressLine2("");
+    setCity("");
+    setState("");
+    setPincode("");
+    setAddressError(null);
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -47,8 +66,27 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
         .then((res) => {
           if (isMounted) {
             setAddresses(res);
+            logHomePujaTrace("LOCATION_SELECTOR_LOADED_ADDRESSES", {
+              count: res.length,
+              addresses: res.map((a) => ({
+                id: shortenId(a.id),
+                city: a.city,
+                pincode: maskPincode(a.pincode),
+                latitude: roundCoord(a.latitude),
+                longitude: roundCoord(a.longitude),
+                isDefault: a.is_default,
+              })),
+            });
             if (res.length > 0 && !selectedAddress) {
               const defaultAddr = res.find((a) => a.is_default) || res[0];
+              logHomePujaTrace("LOCATION_SELECTOR_AUTO_SELECT_DEFAULT", {
+                selectedAddressId: shortenId(defaultAddr.id),
+                city: defaultAddr.city,
+                pincode: maskPincode(defaultAddr.pincode),
+                latitude: roundCoord(defaultAddr.latitude),
+                longitude: roundCoord(defaultAddr.longitude),
+                isDefault: defaultAddr.is_default,
+              });
               onSelectAddress(defaultAddr);
             }
           }
@@ -92,7 +130,34 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
     setSavingAddress(true);
     setAddressError(null);
 
+    logHomePujaTrace("NEW_ADDRESS_SUBMIT_START", {
+      enteredCity: city.trim(),
+      enteredState: state.trim() || "none",
+      pincode: maskPincode(pincode),
+      hasAddressLine1: !!addressLine1.trim(),
+      hasAddressLine2: !!addressLine2.trim(),
+      geocodingAttempted: true,
+    });
+
     try {
+      // Genuine forward geocoding with safe fallback to null without inventing coordinates
+      const coords = await forwardGeocodeAddress({
+        addressLine1: addressLine1.trim(),
+        addressLine2: addressLine2.trim() || undefined,
+        city: city.trim(),
+        state: state.trim() || undefined,
+        pincode: pincode.trim() || undefined,
+      });
+
+      logHomePujaTrace("NEW_ADDRESS_GEOCODING_RESULT", {
+        geocodingSucceeded: coords.latitude != null && coords.longitude != null,
+        matchedLevel: coords.matchedLevel || "none",
+        latitude: roundCoord(coords.latitude),
+        longitude: roundCoord(coords.longitude),
+        isCoordinatesNull: coords.latitude == null || coords.longitude == null,
+        errorReason: coords.errorReason || null,
+      });
+
       const newAddr = await bookingService.saveCustomerAddress({
         label: label.trim() || "Residence",
         address_line1: addressLine1.trim(),
@@ -100,17 +165,31 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
         city: city.trim(),
         state: state.trim() || undefined,
         pincode: pincode.trim() || undefined,
-        latitude: 25.3176, // Varanasi center coordinates fallback
-        longitude: 82.9739,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
         is_default: addresses.length === 0,
+      });
+
+      const latDiff = (newAddr.latitude ?? null) !== (coords.latitude ?? null);
+      const lonDiff = (newAddr.longitude ?? null) !== (coords.longitude ?? null);
+
+      logHomePujaTrace("NEW_ADDRESS_SAVED_RESULT", {
+        savedAddressId: shortenId(newAddr.id),
+        savedCity: newAddr.city,
+        savedPincode: maskPincode(newAddr.pincode),
+        savedLatitude: roundCoord(newAddr.latitude),
+        savedLongitude: roundCoord(newAddr.longitude),
+        differsFromGeocodeResult: latDiff || lonDiff,
+        isDefault: newAddr.is_default,
       });
 
       setAddresses((prev) => [newAddr, ...prev]);
       onSelectAddress(newAddr);
-      setShowAddForm(false);
-      setAddressLine1("");
-      setAddressLine2("");
+      resetAddForm();
     } catch (err: any) {
+      logHomePujaTrace("NEW_ADDRESS_SAVE_ERROR", {
+        errorMessage: err?.message || String(err),
+      });
       setAddressError(err?.message || "Failed to save address.");
     } finally {
       setSavingAddress(false);
@@ -257,7 +336,7 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
               title="Cancel"
               variant="outline"
               size="sm"
-              onPress={() => setShowAddForm(false)}
+              onPress={resetAddForm}
             />
             <Button
               title={savingAddress ? "Saving..." : "Save & Use"}
@@ -275,7 +354,17 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
             return (
               <TouchableOpacity
                 key={addr.id}
-                onPress={() => onSelectAddress(addr)}
+                onPress={() => {
+                  logHomePujaTrace("LOCATION_SELECTOR_USER_CARD_TAP", {
+                    tappedAddressId: shortenId(addr.id),
+                    city: addr.city,
+                    pincode: maskPincode(addr.pincode),
+                    latitude: roundCoord(addr.latitude),
+                    longitude: roundCoord(addr.longitude),
+                    isDefault: addr.is_default,
+                  });
+                  onSelectAddress(addr);
+                }}
                 activeOpacity={0.7}
               >
                 <Card
@@ -285,7 +374,13 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
                   <View style={styles.row}>
                     <View style={styles.info}>
                       <View style={styles.labelRow}>
-                        <Text variant="bodyMedium">{addr.label}</Text>
+                        {!isGenericHomeLabel(addr.label) ? (
+                          <Text variant="bodyMedium">{addr.label}</Text>
+                        ) : (
+                          <Text variant="bodyMedium" style={{ fontWeight: "700" }}>
+                            {addr.address_line1}
+                          </Text>
+                        )}
                         {addr.is_default && (
                           <View style={styles.defaultBadge}>
                             <Text variant="caption" color={colors.primary}>
@@ -295,9 +390,9 @@ export const BookingLocationSelector: React.FC<BookingLocationSelectorProps> = (
                         )}
                       </View>
                       <Text variant="caption" color={colors.textSecondary} style={styles.addrText}>
-                        {addr.address_line1}
-                        {addr.address_line2 ? `, ${addr.address_line2}` : ""}
-                        {`, ${addr.city} - ${addr.pincode || ""}`}
+                        {!isGenericHomeLabel(addr.label)
+                          ? `${addr.address_line1}${addr.address_line2 ? `, ${addr.address_line2}` : ""}, ${addr.city} - ${addr.pincode || ""}`
+                          : `${addr.address_line2 ? `${addr.address_line2}, ` : ""}${addr.city} - ${addr.pincode || ""}`}
                       </Text>
                     </View>
                     <View style={[styles.radioCircle, isSelected && styles.radioSelected]}>

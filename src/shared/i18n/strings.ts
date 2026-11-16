@@ -21,6 +21,7 @@ export const STRINGS = {
 
   'nav.home': { hi: 'होम', en: 'Home' },
   'nav.astrology': { hi: 'ज्योतिष', en: 'Astrology' },
+  'nav.temples': { hi: 'मंदिर', en: 'Temples' },
   'nav.bookings': { hi: 'बुकिंग्स', en: 'Bookings' },
   'nav.profile': { hi: 'प्रोफ़ाइल', en: 'Profile' },
 

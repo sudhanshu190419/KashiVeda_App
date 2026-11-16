@@ -46,8 +46,8 @@ export interface CustomerAddress {
   city: string;
   state?: string | null;
   pincode?: string | null;
-  latitude: number;
-  longitude: number;
+  latitude?: number | null;
+  longitude?: number | null;
   is_default: boolean;
   created_at?: string;
 }
@@ -152,16 +152,31 @@ export interface BookingDetail extends Booking {
   } | null;
   pandit?: {
     id: string;
-    display_name: string;
+    /** Null when the customer cannot resolve the assigned Pandit's profile. */
+    display_name: string | null;
     avatar_url?: string | null;
     phone?: string | null;
   } | null;
   location?: BookingServiceLocation | null;
   line_items?: BookingLineItem[];
-  outstanding_balance?: number;
-  total_paid?: number;
-  net_paid?: number;
-  total_refunded?: number;
+  live_session?: {
+    id: string;
+    status: string;
+    actual_started_at?: string | null;
+    actual_ended_at?: string | null;
+  } | null;
+  /**
+   * Authoritative balances from calculate_booking_balance(). `null` means the amount
+   * could not be verified and must never be rendered as ₹0.00 or as fully paid.
+   */
+  outstanding_balance?: number | null;
+  total_paid?: number | null;
+  net_paid?: number | null;
+  total_refunded?: number | null;
+  /** True only when outstanding_balance was read as a finite number from the RPC. */
+  balance_verified?: boolean;
+  /** Diagnostic reason when balance_verified is false. */
+  balance_error?: string | null;
 }
 
 export interface CreateBookingParams {
@@ -207,6 +222,8 @@ export interface LiveSessionCredentials {
   session_id?: string;
   room_name: string;
   expires_at?: string;
+  scheduled_end_at?: string;
+  cutoff_at?: string;
 }
 
 export interface BalancePaymentOrderResponse {
@@ -218,6 +235,93 @@ export interface BalancePaymentOrderResponse {
   currency: string;
   due_at: string;
   status: string;
+}
+
+export interface PaymentOrderObligation {
+  payment_order_id: string;
+  booking_id: string | null;
+  purpose: PaymentOrderPurpose;
+  amount: number;
+  currency: string;
+  status: PaymentOrderStatus;
+}
+
+/**
+ * Customer-visible snapshot of a booking's advance payment order.
+ * Used only to decide whether an existing (already created) order can still be paid; it never
+ * creates or mutates an order.
+ */
+export interface BookingAdvancePaymentOrder {
+  id: string;
+  booking_id: string | null;
+  purpose: PaymentOrderPurpose;
+  /** Authoritative payable amount stored on the order (not bookings.advance_amount). */
+  amount: number;
+  currency: string;
+  status: PaymentOrderStatus;
+  provider_order_id: string | null;
+  due_at: string | null;
+}
+
+/**
+/**
+ * Authoritative verdict of the `verify-payment-order` Edge Function.
+ *
+ * This is the ONLY evidence that may permit another balance checkout. It is produced server-side
+ * from the real Razorpay order and its payment attempts, combined with the database refund state
+ * for any captured charge. A local device marker never produces `retry_allowed`.
+ */
+export type BalanceCheckoutOutcome =
+  | "no_payment"
+  | "pending"
+  | "authorized"
+  | "captured"
+  | "refund_pending"
+  | "refunded"
+  | "unknown";
+
+export type BalanceCheckoutRefundState =
+  | "requested"
+  | "processing"
+  | "processed"
+  | "failed"
+  | null;
+
+/** Why a retry was refused. Mirrors the server's machine-readable reason codes. */
+export type BalanceCheckoutBlockReason =
+  | "payment_pending"
+  | "payment_authorized"
+  | "payment_captured"
+  | "refund_pending"
+  | "refund_failed"
+  | "provider_unknown"
+  | "provider_mismatch"
+  | "provider_unavailable"
+  | "booking_not_payable"
+  | "no_outstanding_balance"
+  | "concurrent_attempt"
+  | "verification_failed";
+
+export interface BalanceCheckoutVerification {
+  /** `retry_allowed` is the only value that permits opening Razorpay. */
+  decision: "retry_allowed" | "blocked";
+  reason: BalanceCheckoutBlockReason | "allowed";
+  outcome: BalanceCheckoutOutcome;
+  /** The payment order the next checkout must use, when one already exists. */
+  paymentOrderId: string | null;
+  amount: number | null;
+  currency: string | null;
+  orderStatus: PaymentOrderStatus | null;
+  providerOrderId: string | null;
+  providerOrderStatus: string | null;
+  capturedAmount: number | null;
+  refundState: BalanceCheckoutRefundState;
+  /** The provider order is unpaid and still usable: reuse it instead of creating a new one. */
+  reuseExistingCheckout: boolean;
+  /** A database/provider read failed, so the verdict is conservative. */
+  degraded: boolean;
+  checkedAt: string;
+  message: string;
 }
 
 export interface BookingBalanceCalculation {

@@ -1,4 +1,5 @@
 // src/features/pandit/types/temple.types.ts
+import { ServiceMode } from "../../discovery/types/discovery.ts";
 
 export type PanditTempleAssociationStatus = "pending" | "approved" | "rejected";
 
@@ -41,3 +42,39 @@ export interface RequestNewTempleParams {
   city: string;
   state?: string;
 }
+
+export interface PanditTemplePujaOffering {
+  id: string;
+  pandit_id: string;
+  temple_id: string;
+  puja_service_id: string;
+  temple_price: number;
+  currency: string;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PanditTempleEligiblePuja {
+  id: string; // pandit_puja_services id
+  pandit_id: string;
+  puja_service_id: string;
+  is_active: boolean;
+  puja_service: {
+    id: string;
+    name: string;
+    description: string | null;
+    default_duration_minutes: number;
+    is_active: boolean;
+    allowed_modes: ServiceMode[];
+  };
+}
+
+export interface UpsertTemplePujaOfferingParams {
+  panditId: string;
+  templeId: string;
+  pujaServiceId: string;
+  templePrice: number;
+  isActive?: boolean;
+}
+

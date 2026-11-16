@@ -329,9 +329,9 @@ describe("Redesigned Discovery & Panchang Architecture", () => {
       });
       const text = extractAllText(tree.toJSON());
 
-      expect(text.includes("Free Vedic Kundli") || text.includes("निःशुल्क वैदिक कुण्डली")).toBe(true);
+      expect(text.includes("Create Free Kundli") || text.includes("Free Vedic Kundli") || text.includes("निःशुल्क वैदिक कुण्डली")).toBe(true);
       expect(text.includes("Handwritten Kundli Service") || text.includes("हस्तलिखित कुण्डली")).toBe(true);
-      expect(text.includes("Calculate Free Kundli") || text.includes("निःशुल्क कुण्डली बनाएं")).toBe(true);
+      expect(text.includes("Generate your basic Janam Kundli") || text.includes("Calculate Free Kundli") || text.includes("निःशुल्क कुण्डली बनाएं")).toBe(true);
       expect(text.includes("Create Kundli Request") || text.includes("कुण्डली अनुरोध")).toBe(true);
 
       expect(text).not.toContain("✨");

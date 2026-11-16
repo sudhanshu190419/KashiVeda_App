@@ -10,10 +10,12 @@
     "test": "jest"
   },
   "dependencies": {
+    "@bam.tech/react-native-image-resizer": "^3.0.11",
     "@gorhom/bottom-sheet": "^5.2.14",
     "@livekit/react-native": "2.11.1",
     "@livekit/react-native-webrtc": "144.1.1",
     "@react-native-async-storage/async-storage": "^3.1.1",
+    "@react-native-community/geolocation": "^3.4.0",
     "@react-native-documents/picker": "^12.0.2",
     "@react-native-google-signin/google-signin": "^16.1.5",
     "@react-native/new-app-screen": "0.87.1",
@@ -29,12 +31,15 @@
     "react-native-get-random-values": "2.0.0",
     "react-native-incall-manager": "4.2.1",
     "react-native-linear-gradient": "^2.8.3",
+    "react-native-nitro-modules": "^0.35.10",
     "react-native-razorpay": "^3.0.0",
     "react-native-reanimated": "^4.7.1",
     "react-native-safe-area-context": "^5.5.2",
     "react-native-screens": "^4.28.0",
+    "react-native-svg": "^15.16.1",
     "react-native-url-polyfill": "^4.0.0",
     "react-native-vector-icons": "^10.3.0",
+    "react-native-video": "^7.0.0-beta.12",
     "react-native-worklets": "^0.13.0"
   },
   "devDependencies": {

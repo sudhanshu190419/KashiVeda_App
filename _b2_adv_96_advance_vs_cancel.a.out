@@ -1,0 +1,10 @@
+BEGIN
+ERROR:  deadlock detected
+DETAIL:  Process 19352 waits for ShareLock on transaction 1142; blocked by process 29660.
+Process 29660 waits for ShareLock on transaction 1141; blocked by process 19352.
+HINT:  See server log for query details.
+CONTEXT:  while locking tuple (0,20) in relation "bookings"
+SQL statement "SELECT *                             FROM public.bookings
+            WHERE id = v_order.booking_id
+            FOR UPDATE"
+PL/pgSQL function confirm_booking_payment(uuid,text,numeric,text,jsonb) line 351 at SQL statement

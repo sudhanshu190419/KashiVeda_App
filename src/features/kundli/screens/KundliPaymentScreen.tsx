@@ -14,6 +14,10 @@ import {
 import { colors, radius, spacing, typography } from "../../../shared/theme/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
+import {
+  isPaymentOrderAmountChanged,
+  isPaymentOrderInProgress,
+} from "../../../shared/utils/paymentCheckout.ts";
 import { kundliPaymentService } from "../services/kundliPaymentService.ts";
 
 type PaymentRouteProp = RouteProp<CustomerStackParamList, "KundliPayment">;
@@ -64,6 +68,22 @@ export const KundliPaymentScreen: React.FC = () => {
       }
     } catch (err: any) {
       setStep("failed");
+
+      if (isPaymentOrderAmountChanged(err)) {
+        // Checkout was never opened for this attempt, and nothing is retried automatically.
+        setErrorMessage(
+          "The payable amount for this Kundli order has changed. Please reopen the payment screen to load the updated amount. Nothing has been charged."
+        );
+        return;
+      }
+
+      if (isPaymentOrderInProgress(err)) {
+        setErrorMessage(
+          "Your payment order is still being prepared. Please wait a moment, then tap Retry Payment."
+        );
+        return;
+      }
+
       setErrorMessage(err?.message || "Payment was cancelled or failed. Please try again.");
     }
   };

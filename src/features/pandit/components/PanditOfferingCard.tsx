@@ -1,13 +1,14 @@
 // src/features/pandit/components/PanditOfferingCard.tsx
 import React, { useState } from "react";
 import { StyleSheet, Switch, TouchableOpacity, View } from "react-native";
+import { useNavigation } from "@react-navigation/native";
 import { Card, Input, Text } from "../../../shared/components/ui/index.ts";
 import { colors, radius, spacing } from "../../../shared/theme/index.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
 import { ServiceMode } from "../../discovery/types/discovery.ts";
 import { PanditPujaServiceOffering } from "../types/pandit.types.ts";
 
-interface PanditOfferingCardProps {
+export interface PanditOfferingCardProps {
   offering: PanditPujaServiceOffering;
   onUpdatePrice: (
     offeringId: string,
@@ -20,12 +21,21 @@ interface PanditOfferingCardProps {
         },
     isActive: boolean
   ) => Promise<any>;
+  onNavigateToTemples?: () => void;
 }
 
 export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
   offering,
   onUpdatePrice,
+  onNavigateToTemples,
 }) => {
+  let navigation: any = null;
+  try {
+    navigation = useNavigation();
+  } catch {
+    // Graceful fallback for standalone tests rendered without NavigationContainer
+  }
+
   const allowedModes: ServiceMode[] =
     offering.puja_service?.allowed_modes && offering.puja_service.allowed_modes.length > 0
       ? offering.puja_service.allowed_modes
@@ -34,15 +44,10 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [isActive, setIsActive] = useState<boolean>(offering.is_active);
 
-  // Mode enabled state
+  // Home & Remote mode state (Temple price is now configured separately per Temple)
   const [homeEnabled, setHomeEnabled] = useState<boolean>(offering.home_price != null);
   const [homePriceStr, setHomePriceStr] = useState<string>(
     offering.home_price != null ? String(offering.home_price) : ""
-  );
-
-  const [templeEnabled, setTempleEnabled] = useState<boolean>(offering.temple_price != null);
-  const [templePriceStr, setTemplePriceStr] = useState<string>(
-    offering.temple_price != null ? String(offering.temple_price) : ""
   );
 
   const [remoteEnabled, setRemoteEnabled] = useState<boolean>(offering.remote_price != null);
@@ -53,6 +58,14 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const handleNavigateToTemples = () => {
+    if (onNavigateToTemples) {
+      onNavigateToTemples();
+    } else if (navigation && typeof navigation.navigate === "function") {
+      navigation.navigate("PanditTemples");
+    }
+  };
+
   const handleToggleActive = async (val: boolean) => {
     setIsActive(val);
     try {
@@ -60,7 +73,7 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
         offering.id,
         {
           home_price: homeEnabled && homePriceStr ? parseFloat(homePriceStr) : null,
-          temple_price: templeEnabled && templePriceStr ? parseFloat(templePriceStr) : null,
+          temple_price: offering.temple_price,
           remote_price: remoteEnabled && remotePriceStr ? parseFloat(remotePriceStr) : null,
         },
         val
@@ -74,15 +87,10 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
     setError(null);
 
     const homePrice = homeEnabled ? parseFloat(homePriceStr) : null;
-    const templePrice = templeEnabled ? parseFloat(templePriceStr) : null;
     const remotePrice = remoteEnabled ? parseFloat(remotePriceStr) : null;
 
     if (homeEnabled && (isNaN(homePrice!) || homePrice! <= 0)) {
       setError("Please enter a valid Home Dakshina strictly greater than zero.");
-      return;
-    }
-    if (templeEnabled && (isNaN(templePrice!) || templePrice! <= 0)) {
-      setError("Please enter a valid Temple Dakshina strictly greater than zero.");
       return;
     }
     if (remoteEnabled && (isNaN(remotePrice!) || remotePrice! <= 0)) {
@@ -90,7 +98,7 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
       return;
     }
 
-    if (isActive && !homeEnabled && !templeEnabled && !remoteEnabled) {
+    if (isActive && !homeEnabled && !remoteEnabled && !allowedModes.includes("temple")) {
       setError("At least one service format must be enabled with a valid Dakshina fee.");
       return;
     }
@@ -101,7 +109,7 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
         offering.id,
         {
           home_price: homeEnabled ? homePrice : null,
-          temple_price: templeEnabled ? templePrice : null,
+          temple_price: offering.temple_price,
           remote_price: remoteEnabled ? remotePrice : null,
         },
         isActive
@@ -119,8 +127,6 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
     setError(null);
     setHomeEnabled(offering.home_price != null);
     setHomePriceStr(offering.home_price != null ? String(offering.home_price) : "");
-    setTempleEnabled(offering.temple_price != null);
-    setTemplePriceStr(offering.temple_price != null ? String(offering.temple_price) : "");
     setRemoteEnabled(offering.remote_price != null);
     setRemotePriceStr(offering.remote_price != null ? String(offering.remote_price) : "");
   };
@@ -162,18 +168,6 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
               </View>
             )}
 
-            {allowedModes.includes("temple") && (
-              <View style={styles.modeBadgeRow}>
-                <Text variant="caption" color={colors.textSecondary}>🏛️ Temple:</Text>
-                <Text
-                  variant="captionMedium"
-                  color={offering.temple_price != null ? colors.primary : colors.textTertiary}
-                >
-                  {offering.temple_price != null ? formatCurrency(offering.temple_price) : "Not Offered"}
-                </Text>
-              </View>
-            )}
-
             {allowedModes.includes("remote") && (
               <View style={styles.modeBadgeRow}>
                 <Text variant="caption" color={colors.textSecondary}>🌐 Remote:</Text>
@@ -183,6 +177,23 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
                 >
                   {offering.remote_price != null ? formatCurrency(offering.remote_price) : "Not Offered"}
                 </Text>
+              </View>
+            )}
+
+            {allowedModes.includes("temple") && (
+              <View style={styles.templeOverviewBlock}>
+                <Text variant="caption" color={colors.textSecondary} style={styles.templeOverviewText}>
+                  🏛️ Temple Puja prices are configured separately for each Temple.
+                </Text>
+                <TouchableOpacity
+                  onPress={handleNavigateToTemples}
+                  style={styles.templeActionLink}
+                  activeOpacity={0.7}
+                >
+                  <Text variant="captionMedium" color={colors.primary}>
+                    Configure in Temples &gt;
+                  </Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -228,30 +239,6 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
             </View>
           )}
 
-          {/* Temple Mode */}
-          {allowedModes.includes("temple") && (
-            <View style={styles.modeEditBlock}>
-              <View style={styles.modeToggleRow}>
-                <Text variant="captionMedium">🏛️ Temple Service</Text>
-                <Switch
-                  value={templeEnabled}
-                  onValueChange={setTempleEnabled}
-                  trackColor={{ false: colors.borderLight, true: colors.primaryLight }}
-                  thumbColor={templeEnabled ? colors.primary : colors.surface}
-                />
-              </View>
-              {templeEnabled && (
-                <Input
-                  value={templePriceStr}
-                  onChangeText={(val) => setTemplePriceStr(val.replace(/[^0-9.]/g, ""))}
-                  placeholder="e.g. 3500"
-                  keyboardType="numeric"
-                  style={styles.modeInput}
-                />
-              )}
-            </View>
-          )}
-
           {/* Remote Mode */}
           {allowedModes.includes("remote") && (
             <View style={styles.modeEditBlock}>
@@ -273,6 +260,27 @@ export const PanditOfferingCard: React.FC<PanditOfferingCardProps> = ({
                   style={styles.modeInput}
                 />
               )}
+            </View>
+          )}
+
+          {/* Temple Notice & Navigation Action (replaces global temple price input) */}
+          {allowedModes.includes("temple") && (
+            <View style={styles.templeNoticeBlock}>
+              <Text variant="captionMedium" color={colors.textPrimary}>
+                🏛️ Temple Service
+              </Text>
+              <Text variant="caption" color={colors.textSecondary} style={{ marginTop: 2, marginBottom: 6 }}>
+                Temple Puja prices are configured separately for each Temple.
+              </Text>
+              <TouchableOpacity
+                onPress={handleNavigateToTemples}
+                style={styles.templeEditNavBtn}
+                activeOpacity={0.7}
+              >
+                <Text variant="captionMedium" color={colors.primary}>
+                  Configure Temple Pricing &gt;
+                </Text>
+              </TouchableOpacity>
             </View>
           )}
 
@@ -332,7 +340,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderLight,
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "flex-start",
   },
   modePricesList: {
     flex: 1,
@@ -343,9 +351,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.xs,
   },
+  templeOverviewBlock: {
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderLight,
+  },
+  templeOverviewText: {
+    fontStyle: "italic",
+    lineHeight: 16,
+  },
+  templeActionLink: {
+    marginTop: 2,
+    alignSelf: "flex-start",
+  },
   editPriceBtn: {
     paddingVertical: 4,
     paddingHorizontal: spacing.xs,
+    alignSelf: "flex-start",
   },
   editWrap: {
     marginTop: spacing.sm,
@@ -369,6 +392,18 @@ const styles = StyleSheet.create({
   },
   modeInput: {
     marginTop: spacing.xxs,
+  },
+  templeNoticeBlock: {
+    marginBottom: spacing.xs,
+    padding: spacing.xs,
+    backgroundColor: "rgba(217, 119, 6, 0.08)",
+    borderRadius: radius.xs,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.primary,
+  },
+  templeEditNavBtn: {
+    alignSelf: "flex-start",
+    paddingVertical: 2,
   },
   errorText: {
     marginTop: spacing.xxs,

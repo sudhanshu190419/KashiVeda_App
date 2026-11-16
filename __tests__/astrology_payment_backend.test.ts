@@ -172,24 +172,25 @@ describe("M7: Astrology Subscription Payment Backend", () => {
                   }),
                 })),
               })),
-              update: jest.fn((updates: any) => ({
-                eq: jest.fn(() => ({
-                  eq: jest.fn(() => ({
-                    is: jest.fn(() => ({
-                      select: jest.fn().mockResolvedValue({
-                        data: [
-                          {
-                            id: validPaymentOrderId,
-                            status: updates.status || "pending",
-                            provider_order_id: updates.provider_order_id || null,
-                          },
-                        ],
-                        error: null,
-                      }),
-                    })),
-                  })),
-                })),
-              })),
+              // The CAS claim pins id + status + amount + provider_order_id IS NULL, so the
+              // builder must accept any number of .eq() predicates before .is().select().
+              update: jest.fn((updates: any) => {
+                const chain: any = {
+                  eq: jest.fn(() => chain),
+                  is: jest.fn(() => chain),
+                  select: jest.fn().mockResolvedValue({
+                    data: [
+                      {
+                        id: validPaymentOrderId,
+                        status: updates.status || "pending",
+                        provider_order_id: updates.provider_order_id || null,
+                      },
+                    ],
+                    error: null,
+                  }),
+                };
+                return chain;
+              }),
             };
           }
 

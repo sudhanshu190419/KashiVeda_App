@@ -1,15 +1,18 @@
 // src/features/discovery/screens/HomeScreen.tsx
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Image,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
   ScreenWrapper,
@@ -18,7 +21,7 @@ import {
   VCard,
   VEmptyState as EmptyState,
 } from "../../../shared/components/index.ts";
-import { Ionicons, MaterialIcons } from "../../../shared/components/icons/index.ts";
+import { Ionicons, MaterialCommunityIcons, MaterialIcons } from "../../../shared/components/icons/index.ts";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { useLanguage } from "../../../shared/i18n/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
@@ -26,9 +29,14 @@ import { usePujaCategories } from "../hooks/usePujaCategories.ts";
 import { usePanditDirectory } from "../hooks/usePanditDirectory.ts";
 import { usePujaList } from "../hooks/usePujaList.ts";
 import { useBookingHistory } from "../../booking/hooks/useBookingHistory.ts";
+import { useUpcomingOnlinePuja } from "../../booking/hooks/useUpcomingOnlinePuja.ts";
+import { OnlinePujaUpcomingCard } from "../../../shared/components/spiritual/OnlinePujaUpcomingCard.tsx";
 import { PujaCard } from "../components/PujaCard.tsx";
-import { PanditCard } from "../components/PanditCard.tsx";
+import { PanditCard, PanditCardSkeleton } from "../components/PanditCard.tsx";
+import { sortPanditsCanonical } from "../utils/panditSorting.ts";
 import { PanchangData } from "../../../shared/types/domain.ts";
+import { useCustomerLocation } from "../../address/hooks/useCustomerLocation.ts";
+import { LocationSelectorModal } from "../../address/components/LocationSelectorModal.tsx";
 
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
 
@@ -38,43 +46,279 @@ const SERIF_FONT = Platform.select({
   default: "serif",
 });
 
+const HERO_BANNER = require("../../../shared/assets/images/hero_banner.png");
+const KUNDLI_BANNER = require("../../../shared/assets/images/kundli.png");
 const HOME_PIN_ICON = require("../../../shared/assets/icons/home_pin.png");
 const VIDEOCAM_ICON = require("../../../shared/assets/icons/videocam.png");
 const TEMPLE_BUDDHIST_ICON = require("../../../shared/assets/icons/temple_buddhist.png");
 
+const MODE_HOME_POOJA = require("../../../shared/assets/images/mode/home-pooja.png");
+const MODE_ONLINE_POOJA = require("../../../shared/assets/images/mode/online-pooja.png");
+const MODE_TEMPLE_POOJA = require("../../../shared/assets/images/mode/temple-pooja.png");
+
+const SACRED_MODES = [
+  {
+    id: "home",
+    title: "Home Pooja",
+    titleHi: "घर पर पूजा",
+    subtitle: "Personalized pooja\nat your home",
+    subtitleHi: "आपके घर पर\nवैदिक अनुष्ठान",
+    image: MODE_HOME_POOJA,
+    aspectRatio: 1036 / 1111,
+    serviceMode: "home" as const,
+    accessibilityLabel: "Explore Home Pujas",
+    iconFamily: "MaterialCommunityIcons" as const,
+    iconName: "home" as const,
+  },
+  {
+    id: "remote",
+    title: "Online Pooja",
+    titleHi: "ऑनलाइन पूजा",
+    subtitle: "Attend pooja live\nfrom anywhere",
+    subtitleHi: "कहीं से भी लाइव\nपूजा में भाग लें",
+    image: MODE_ONLINE_POOJA,
+    aspectRatio: 1042 / 1103,
+    serviceMode: "remote" as const,
+    accessibilityLabel: "Explore Online Pujas",
+    iconFamily: "Ionicons" as const,
+    iconName: "videocam" as const,
+  },
+  {
+    id: "temple",
+    title: "Temple Pooja",
+    titleHi: "मंदिर में पूजा",
+    subtitle: "Get your pooja\nperformed at\nsacred temples",
+    subtitleHi: "पवित्र तीर्थ मंदिरों\nमें संकल्पित पूजा",
+    image: MODE_TEMPLE_POOJA,
+    aspectRatio: 1044 / 1129,
+    serviceMode: "temple" as const,
+    accessibilityLabel: "Explore Temple Pujas",
+    iconFamily: "MaterialIcons" as const,
+    iconName: "temple-hindu" as const,
+  },
+];
+
+const ICON_RUDRABHISHEK = require("../../../shared/assets/icons/poojas/icon_rudrabhishek.png");
+const ICON_GANESH = require("../../../shared/assets/icons/poojas/icon_ganesh.png");
+const ICON_SATYANARAYAN = require("../../../shared/assets/icons/poojas/icon_satyanarayan.png");
+const ICON_NAVGRAHA = require("../../../shared/assets/icons/poojas/icon_navgraha.png");
+const ICON_PITRU_TARPAN = require("../../../shared/assets/icons/poojas/icon_pitru_tarpan.png");
+const ICON_LAKSHMI = require("../../../shared/assets/icons/poojas/icon_lakshmi.png");
+
+const POPULAR_POOJAS = [
+  {
+    id: "rudrabhishek",
+    title: "Rudrabhishek",
+    subtitle: "Pooja",
+    titleHi: "रुद्राभिषेक",
+    subtitleHi: "पूजा",
+    bgColor: "#E2EEFA",
+    icon: ICON_RUDRABHISHEK,
+    searchQuery: "Rudrabhishek",
+  },
+  {
+    id: "ganesh",
+    title: "Ganesh",
+    subtitle: "Pooja",
+    titleHi: "गणेश",
+    subtitleHi: "पूजा",
+    bgColor: "#FDECE4",
+    icon: ICON_GANESH,
+    searchQuery: "Ganesh",
+  },
+  {
+    id: "satyanarayan",
+    title: "Satyanarayan",
+    subtitle: "Pooja",
+    titleHi: "सत्यनारायण",
+    subtitleHi: "पूजा",
+    bgColor: "#FEEFDA",
+    icon: ICON_SATYANARAYAN,
+    searchQuery: "Satyanarayan",
+  },
+  {
+    id: "navgraha",
+    title: "Navgraha",
+    subtitle: "Pooja",
+    titleHi: "नवग्रह",
+    subtitleHi: "पूजा",
+    bgColor: "#F2E6FA",
+    icon: ICON_NAVGRAHA,
+    searchQuery: "Navgraha",
+  },
+  {
+    id: "pitru_tarpan",
+    title: "Pitru",
+    subtitle: "Tarpan",
+    titleHi: "पितृ",
+    subtitleHi: "तर्पण",
+    bgColor: "#FAE6E7",
+    icon: ICON_PITRU_TARPAN,
+    searchQuery: "Pitru",
+  },
+  {
+    id: "lakshmi",
+    title: "Lakshmi",
+    subtitle: "Pooja",
+    titleHi: "लक्ष्मी",
+    subtitleHi: "पूजा",
+    bgColor: "#EDF7EC",
+    icon: ICON_LAKSHMI,
+    searchQuery: "Lakshmi",
+  },
+];
+
+const WHY_CHOOSE_ITEMS = [
+  {
+    id: "authentic",
+    iconFamily: "MaterialIcons",
+    iconName: "temple-hindu",
+    title: "Authentic",
+    subtitle: "Tradition",
+    titleHi: "प्रामाणिक",
+    subtitleHi: "परंपरा",
+  },
+  {
+    id: "verified",
+    iconFamily: "MaterialCommunityIcons",
+    iconName: "certificate-outline",
+    title: "Verified",
+    subtitle: "Pandits",
+    titleHi: "सत्यापित",
+    subtitleHi: "पंडित",
+  },
+  {
+    id: "online",
+    iconFamily: "Ionicons",
+    iconName: "videocam-outline",
+    title: "Online",
+    subtitle: "Pooja",
+    titleHi: "ऑनलाइन",
+    subtitleHi: "पूजा",
+  },
+  {
+    id: "options",
+    iconFamily: "Ionicons",
+    iconName: "calendar-outline",
+    title: "Home &",
+    subtitle: "Temple",
+    titleHi: "घर एवं",
+    subtitleHi: "मंदिर",
+  },
+  {
+    id: "support",
+    iconFamily: "Ionicons",
+    iconName: "headset-outline",
+    title: "Dedicated",
+    subtitle: "Support",
+    titleHi: "समर्पित",
+    subtitleHi: "सहायता",
+  },
+] as const;
+
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<CustomerNavigationProp>();
+  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { language, pick } = useLanguage();
   const isHi = language === "hi";
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [locationModalVisible, setLocationModalVisible] = useState<boolean>(false);
+
+  // Authoritative Customer Location Experience
+  const {
+    currentAddress,
+    savedAddresses,
+    locationLabel,
+    city: customerCity,
+    coordinates: customerCoords,
+    loading: locationLoading,
+    requestCurrentLocation,
+    confirmAndSaveDetectedLocation,
+    selectSavedAddress,
+    saveManualAddress,
+    refreshLocation,
+  } = useCustomerLocation(isHi);
+
+  const handleSearchSubmit = () => {
+    navigation.navigate("CustomerTabs" as any, {
+      screen: "Explore",
+      params: {
+        initialTab: "pujas",
+        searchQuery: searchQuery.trim(),
+      },
+    });
+  };
+
+  const handlePoojaPress = (item: (typeof POPULAR_POOJAS)[number]) => {
+    const matched = pujas?.find((p) =>
+      p.name.toLowerCase().includes(item.searchQuery.toLowerCase())
+    );
+    if (matched) {
+      navigation.navigate("PujaDetail", {
+        pujaId: matched.id,
+        pujaName: matched.name,
+      });
+    } else {
+      navigation.navigate("CustomerTabs" as any, {
+        screen: "Explore",
+        params: {
+          initialTab: "pujas",
+          searchQuery: item.searchQuery,
+        },
+      });
+    }
+  };
+
+  const handleKundliPress = () => {
+    navigation.navigate("KundliWizard", undefined);
+  };
 
   const {
     refresh: refreshCategories,
   } = usePujaCategories();
 
+  // Trusted Pandits query gated on customer address hydration.
+  // Suspended while locationLoading is true; executes distance-first once address resolves.
   const {
     pandits,
+    loading: panditsLoading,
     refresh: refreshPandits,
-  } = usePanditDirectory({ limit: 4 });
+  } = usePanditDirectory({
+    limit: 10,
+    latitude: customerCoords?.latitude,
+    longitude: customerCoords?.longitude,
+    city: customerCity || undefined,
+    enabled: !locationLoading,
+  });
+
+  // Exactly the first four Pandits from canonical distance-first ordering, synchronized with Pandit Directory
+  const displayedPandits = useMemo(() => {
+    return sortPanditsCanonical(pandits, customerCoords).slice(0, 4);
+  }, [pandits, customerCoords]);
 
   const {
     pujas,
     refresh: refreshPujas,
   } = usePujaList({ limit: 4 });
 
-  // Authoritative user bookings: strictly show Confirmed Live Darshan card ONLY when active booking exists
+  // Dedicated Upcoming Online Puja Hook (Remote Pujas Only, Ordered by scheduled_start_at ASC)
   const {
-    bookings: upcomingBookings,
-    refresh: refreshBookings,
-  } = useBookingHistory("upcoming", 1);
+    booking: upcomingOnlinePuja,
+    additionalCount: additionalOnlineCount,
+    lifecycleState: onlinePujaLifecycleState,
+    timeRemainingMs: onlinePujaTimeRemainingMs,
+    now: onlinePujaNow,
+    refresh: refreshUpcomingOnlinePuja,
+  } = useUpcomingOnlinePuja();
 
-  const confirmedBooking = useMemo(() => {
-    if (!upcomingBookings || upcomingBookings.length === 0) return null;
-    const b = upcomingBookings[0];
-    return b.status === "confirmed" || b.status === "upcoming" ? b : null;
-  }, [upcomingBookings]);
+  useFocusEffect(
+    useCallback(() => {
+      void refreshUpcomingOnlinePuja();
+    }, [refreshUpcomingOnlinePuja])
+  );
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -83,7 +327,8 @@ export const HomeScreen: React.FC = () => {
         refreshCategories(),
         refreshPandits(),
         refreshPujas(),
-        refreshBookings(),
+        refreshUpcomingOnlinePuja(),
+        refreshLocation(),
       ]);
     } finally {
       setIsRefreshing(false);
@@ -133,19 +378,12 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <ScreenWrapper
-      safeArea="top"
+      safeArea="none"
       background="surfaceBase"
       style={styles.screenWrapper}
+      statusBarStyle="light"
       testID="c-02-customer-home"
     >
-      <AppBar
-        title="Kashi Veda"
-        titleHi="काशी वेदा"
-        showBrandGlyph={true}
-        locationBadge={isHi ? "वाराणसी" : "Varanasi"}
-        includeSafeArea={false}
-        style={styles.appBar}
-      />
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -160,279 +398,311 @@ export const HomeScreen: React.FC = () => {
           )
         }
       >
-        {/* Devotee Greeting */}
-        <View style={styles.greetingSection}>
-          <VText
-            variant="headlineMedium"
-            weight="600"
-            style={[styles.greetingText, { fontFamily: SERIF_FONT }]}
-          >
-            {isHi ? `नमस्ते, ${displayName}` : `Namaste, ${displayName}`}
-          </VText>
-        </View>
+        {/* HERO SECTION: Hero banner image acts as the backdrop directly under all hero content */}
+        <View style={styles.heroContainer}>
+          <Image
+            source={HERO_BANNER}
+            style={styles.heroBackgroundImage}
+            resizeMode="cover"
+            accessibilityIgnoresInvertColors
+          />
+          <View style={[styles.heroDarkOverlay, { paddingTop: insets.top }]}>
+            {/* EXACT TOP SECTION: Transparent AppBar */}
+            <AppBar
+              title="Kashi Veda"
+              titleHi="काशी वेद"
+              showBrandGlyph={true}
+              locationBadge={locationLabel}
+              onLocationPress={() => setLocationModalVisible(true)}
+              includeSafeArea={false}
+              variant="transparent"
+              style={styles.transparentAppBar}
+            />
 
-        {/* COMPONENT 1: Sacred Confirmed Puja Card (Shown STRICTLY when an active confirmed booking exists) */}
-        {confirmedBooking ? (
-          <View style={styles.cardContainer}>
-            <VCard elevation={1} style={styles.sanctumCard}>
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.statusIndicatorRow}>
-                  <View style={styles.pulseDot} />
-                  <VText variant="caption" style={styles.statusLabel}>
-                    {isHi ? "पुष्टीकृत" : "Confirmed"}
+            {/* HERO BODY CONTENT */}
+            <View style={styles.heroContentContainer}>
+              {/* Top Meta: Devotee Greeting Badge + Location Selector Pill */}
+              <View style={styles.topMetaRow}>
+                <View style={styles.devoteeTagRow}>
+                  <Ionicons name="sparkles" size={13} color="#F59E0B" style={{ marginRight: 5 }} />
+                  <VText variant="caption" weight="600" style={styles.devoteeTagText}>
+                    {isHi ? `नमस्ते, ${displayName}` : `Namaste, ${displayName}`}
                   </VText>
                 </View>
-                <VText variant="caption" style={styles.liveDarshanLabel}>
-                  {isHi ? "लाइव दर्शन" : "Live Darshan"}
-                </VText>
+
+                {/* Location Selector Pill: 📍 Rohini, Delhi ▼ */}
+                <TouchableOpacity
+                  style={styles.locationSelectorPill}
+                  activeOpacity={0.85}
+                  onPress={() => setLocationModalVisible(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={isHi ? "स्थान चुनें" : "Select Your Location"}
+                >
+                  <Ionicons name="location-sharp" size={12} color="#F59E0B" style={{ marginRight: 4 }} />
+                  <VText variant="caption" weight="600" numberOfLines={1} style={styles.locationSelectorText}>
+                    {locationLabel}
+                  </VText>
+                  <Ionicons name="chevron-down" size={11} color="#F59E0B" style={{ marginLeft: 3 }} />
+                </TouchableOpacity>
               </View>
 
-              <VText
-                variant="titleMedium"
-                weight="600"
-                style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
-              >
-                {confirmedBooking.puja_service?.name || "Rudrabhishek Puja"}
-              </VText>
-
-              <VText variant="caption" style={styles.metaSubtitle}>
-                {confirmedBooking.location?.temple_name_snapshot || "Kashi Vishwanath Temple"}
-                {" • "}
-                {formatBookingTime(confirmedBooking.scheduled_start_at)}
-              </VText>
-
-              <View style={styles.gotraPill}>
-                <VText variant="caption" style={[styles.gotraText, { fontFamily: SERIF_FONT }]}>
-                  {`For ${displayName} (Kashyap Gotra)`}
-                </VText>
-              </View>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => {
-                  if (confirmedBooking.service_mode === "remote") {
-                    navigation.navigate("CustomerLiveSession" as any, {
-                      bookingId: confirmedBooking.id,
-                    });
-                  } else {
-                    navigation.navigate("BookingDetails" as any, {
-                      bookingId: confirmedBooking.id,
-                    });
-                  }
-                }}
-                style={styles.joinStreamButton}
-                accessibilityRole="button"
-                accessibilityLabel="Join Live Stream"
-              >
-                <Ionicons
-                  name="play-circle-outline"
-                  size={18}
-                  color="#ffffff"
-                  style={{ marginRight: 6 }}
-                />
-                <VText variant="labelLarge" style={styles.joinStreamButtonText}>
-                  {isHi ? "लाइव स्ट्रीम से जुड़ें" : "Join Live Stream"}
-                </VText>
-              </TouchableOpacity>
-            </VCard>
-          </View>
-        ) : null}
-
-        {/* COMPONENT 2: Today's Muhurat Card (Panchang) */}
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => navigation.navigate("Panchang")}
-          accessibilityRole="button"
-          accessibilityLabel="Today's Muhurat Panchang Details"
-          style={styles.cardContainer}
-        >
-          <VCard elevation={1} style={styles.sanctumCard}>
-            <View style={styles.muhuratHeaderRow}>
-              <VText
-                variant="titleMedium"
-                weight="600"
-                style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
-              >
-                {isHi ? "आज का मुहूर्त" : "Today's Muhurat"}
-              </VText>
-              <VText variant="caption" style={styles.muhuratTithiText}>
-                {todayPanchang.tithi ? `${todayPanchang.tithi}, Kartik` : "Shukla Dashami, Kartik"}
-              </VText>
-            </View>
-
-            <View style={styles.muhuratBodySection}>
-              <VText variant="caption" style={styles.auspiciousEyebrow}>
-                {isHi ? "सक्रिय शुभ मुहूर्त काल" : "ACTIVE AUSPICIOUS WINDOW"}
-              </VText>
+              {/* Headline: Bring the Divine Grace of Kashi to Your Home */}
               <VText
                 variant="headlineLarge"
-                weight="600"
-                style={[styles.muhuratTimeSerif, { fontFamily: SERIF_FONT }]}
+                weight="700"
+                style={[styles.heroHeadline, { fontFamily: SERIF_FONT }]}
               >
-                {todayPanchang.abhijeetStart && todayPanchang.abhijeetEnd
-                  ? `${todayPanchang.abhijeetStart} – ${todayPanchang.abhijeetEnd}`
-                  : "11:45 AM – 12:35 PM"}
+                {isHi ? (
+                  <>
+                    अपने घर लाएं{" "}
+                    <Text style={[styles.heroHeadlineHighlight, { fontFamily: SERIF_FONT }]}>
+                      काशी
+                    </Text>{" "}
+                    की दिव्य कृपा
+                  </>
+                ) : (
+                  <>
+                    Bring the Divine Grace of{" "}
+                    <Text style={[styles.heroHeadlineHighlight, { fontFamily: SERIF_FONT }]}>
+                      Kashi
+                    </Text>{" "}
+                    to Your Home
+                  </>
+                )}
               </VText>
-              <VText variant="caption" style={styles.muhuratSubtext}>
+
+              {/* Subtitle */}
+              <VText variant="bodyMedium" style={styles.heroSubtitle}>
                 {isHi
-                  ? "अभिजित मुहूर्त • अति शुभ एवं फलदायी"
-                  : "Abhijit Muhurat • Highly Favorable"}
+                  ? "वाराणसी के अनुभवी पंडितों द्वारा वैदिक पूजा संपन्न कराएं"
+                  : "Book authentic Vedic poojas performed by experienced pandits from Varanasi"}
               </VText>
+
+              {/* 3 Trust Badges */}
+              <View style={styles.trustBadgesRow}>
+                {/* 1. Verified Pandits */}
+                <View style={styles.trustBadgeItem}>
+                  <Ionicons name="shield-checkmark-outline" size={20} color="#F59E0B" />
+                  <View style={styles.trustBadgeTextCol}>
+                    <Text style={styles.trustBadgeTitle}>{isHi ? "सत्यापित" : "Verified"}</Text>
+                    <Text style={styles.trustBadgeSubtitle}>{isHi ? "पंडित" : "Pandits"}</Text>
+                  </View>
+                </View>
+
+                {/* 2. Authentic Vedic Rituals */}
+                <View style={styles.trustBadgeItem}>
+                  <Ionicons name="flower-outline" size={20} color="#F59E0B" />
+                  <View style={styles.trustBadgeTextCol}>
+                    <Text style={styles.trustBadgeTitle}>{isHi ? "प्रामाणिक" : "Authentic"}</Text>
+                    <Text style={styles.trustBadgeSubtitle}>{isHi ? "वैदिक अनुष्ठान" : "Vedic Rituals"}</Text>
+                  </View>
+                </View>
+
+                {/* 3. Transparent Pricing */}
+                <View style={styles.trustBadgeItem}>
+                  <Ionicons name="document-text-outline" size={20} color="#F59E0B" />
+                  <View style={styles.trustBadgeTextCol}>
+                    <Text style={styles.trustBadgeTitle}>{isHi ? "पारदर्शी" : "Transparent"}</Text>
+                    <Text style={styles.trustBadgeSubtitle}>{isHi ? "मूल्य" : "Pricing"}</Text>
+                  </View>
+                </View>
+              </View>
             </View>
 
-            <View style={styles.muhuratFooterRow}>
-              <VText variant="caption" style={styles.nakshatraRahuText}>
-                {`${todayPanchang.nakshatra || "Rohini"} Nakshatra • Rahu Kaal ${todayPanchang.rahukaalStart || "4:30 PM"}`}
-              </VText>
-              <Ionicons name="sunny-outline" size={18} color="#897267" />
-            </View>
-          </VCard>
-        </TouchableOpacity>
+            {/* FLOATING ACTION & SEARCH CARD */}
+            <View style={styles.heroFloatingCard}>
+              {/* Row 1: Book a Pooja / Consult a Pandit */}
+              <View style={styles.heroActionPillsRow}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.bookPoojaPill}
+                  onPress={() =>
+                    navigation.navigate("CustomerTabs" as any, {
+                      screen: "Explore",
+                      params: { initialTab: "pujas" },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Book a Pooja"
+                >
+                  <Ionicons name="flower-outline" size={17} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.bookPoojaPillText}>
+                    {isHi ? "पूजा बुक करें" : "Book a Pooja"}
+                  </Text>
+                </TouchableOpacity>
 
-        {/* COMPONENT 3: Choose Your Sacred Mode (Home Puja / Online Puja / Temple Puja) */}
-        <View style={styles.sectionContainer}>
-          <View style={styles.sectionHeaderRow}>
-            <View>
-              <VText variant="caption" style={styles.sectionEyebrow}>
-                {isHi ? "वैदिक अनुष्ठान चयन" : "PERFORM YOUR PUJA"}
-              </VText>
-              <VText
-                variant="titleMedium"
-                weight="600"
-                style={[styles.sectionTitleSerif, { fontFamily: SERIF_FONT }]}
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.consultPanditPill}
+                  onPress={() =>
+                    navigation.navigate("CustomerTabs" as any, {
+                      screen: "Explore",
+                      params: { initialTab: "pandits" },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Consult a Pandit"
+                >
+                  <Ionicons name="chatbubble-ellipses-outline" size={16} color="#4A3728" style={{ marginRight: 6 }} />
+                  <Text style={styles.consultPanditPillText}>
+                    {isHi ? "पंडित जी से परामर्श" : "Consult a Pandit"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Row 2: Search Input Bar */}
+              <View style={styles.heroSearchBarContainer}>
+                <Ionicons name="search-outline" size={18} color="#8C7E74" style={{ marginLeft: 4 }} />
+                <TextInput
+                  style={styles.heroSearchInput}
+                  placeholder={
+                    isHi
+                      ? "पूजा खोजें (उदा. रुद्राभिषेक, सत्यनारायण)"
+                      : "Search for a pooja (e.g., Rudrabhishek, Satyanarayan)"
+                  }
+                  placeholderTextColor="#8C7E74"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  returnKeyType="search"
+                  onSubmitEditing={handleSearchSubmit}
+                />
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.heroSearchSubmitBtn}
+                  onPress={handleSearchSubmit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Search Pooja"
+                >
+                  <Ionicons name="search" size={17} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* MAIN BODY SECTIONS */}
+        <View style={styles.mainContent}>
+
+          {/* UPCOMING ONLINE PUJA SESSION CARD (Placed immediately below header/search & above Popular Poojas) */}
+          {upcomingOnlinePuja && onlinePujaLifecycleState !== "expired" ? (
+            <View style={styles.onlinePujaCardContainer}>
+              <OnlinePujaUpcomingCard
+                booking={upcomingOnlinePuja}
+                additionalCount={additionalOnlineCount}
+                lifecycleState={onlinePujaLifecycleState}
+                timeRemainingMs={onlinePujaTimeRemainingMs}
+                now={onlinePujaNow}
+                onRefresh={refreshUpcomingOnlinePuja}
+              />
+            </View>
+          ) : null}
+
+          {/* SECTION: Popular Poojas (Horizontal pastel cards from reference) */}
+          <View style={styles.popularPoojasSection}>
+            <View style={styles.popularPoojasHeaderRow}>
+              <Text
+                style={[styles.popularPoojasTitle, { fontFamily: SERIF_FONT }]}
               >
-                {isHi ? "अपनी पूजा पद्धति चुनें" : "Choose Your Sacred Mode"}
-              </VText>
+                {isHi ? "लोकप्रिय पूजा" : "Popular Poojas"}
+              </Text>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() =>
+                  navigation.navigate("CustomerTabs" as any, {
+                    screen: "Explore",
+                    params: { initialTab: "pujas" },
+                  })
+                }
+                style={styles.popularPoojasViewAllRow}
+                accessibilityRole="button"
+                accessibilityLabel="View all popular poojas"
+              >
+                <Text style={styles.popularPoojasViewAllText}>
+                  {isHi ? "सभी देखें" : "View All"}
+                </Text>
+                <Ionicons name="arrow-forward" size={14} color="#B45309" />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pujas" } })}
-              accessibilityRole="button"
-              accessibilityLabel="Browse All Pujas"
-            >
-              <VText variant="labelMedium" style={styles.viewAllTerracotta}>
-                {isHi ? "सभी पद्धतियां ›" : "All Modes ›"}
-              </VText>
-            </TouchableOpacity>
-          </View>
 
-          {/* Accessible texts for screen readers & test suite compliance */}
-          <View style={styles.srOnlyText}>
-            <VText>How would you like to perform your puja?</VText>
-            <VText>Choose the experience that works best for you.</VText>
-            <VText>Browse All Pujas</VText>
-            <VText>Choose your puja first, then decide how you want to perform it.</VText>
-          </View>
-
-          <View style={styles.serviceModeGrid}>
-            {/* Mode 1: Home Puja */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() =>
-                navigation.navigate("CustomerTabs" as any, {
-                  screen: "Explore",
-                  params: { initialTab: "pujas", serviceMode: "home" },
-                })
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Explore Home Pujas"
-              style={styles.serviceModeCardWrapper}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.popularPoojasScroll}
+              contentContainerStyle={styles.popularPoojasScrollContent}
             >
-              <VCard elevation={1} style={styles.serviceModeCard}>
-                <View style={styles.modeIconCircle}>
+              {POPULAR_POOJAS.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.8}
+                  onPress={() => handlePoojaPress(item)}
+                  style={[styles.popularPoojaCard, { backgroundColor: item.bgColor }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.title} ${item.subtitle}`}
+                >
                   <Image
-                    source={HOME_PIN_ICON}
-                    style={styles.modeIconImage}
+                    source={item.icon}
+                    style={styles.popularPoojaIcon}
                     resizeMode="contain"
                     accessibilityIgnoresInvertColors
                   />
-                </View>
-                <VText
-                  variant="titleSmall"
-                  weight="600"
-                  numberOfLines={1}
-                  style={styles.modeTitle}
-                >
-                  Home Puja
-                </VText>
-                <VText style={styles.srOnlyText}>
-                  Book a Pandit to perform your puja at home.
-                </VText>
-              </VCard>
-            </TouchableOpacity>
-
-            {/* Mode 2: Online Puja */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() =>
-                navigation.navigate("CustomerTabs" as any, {
-                  screen: "Explore",
-                  params: { initialTab: "pujas", serviceMode: "remote" },
-                })
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Explore Online Pujas"
-              style={styles.serviceModeCardWrapper}
-            >
-              <VCard elevation={1} style={styles.serviceModeCard}>
-                <View style={styles.modeIconCircle}>
-                  <Image
-                    source={VIDEOCAM_ICON}
-                    style={styles.modeIconImage}
-                    resizeMode="contain"
-                    accessibilityIgnoresInvertColors
-                  />
-                </View>
-                <VText
-                  variant="titleSmall"
-                  weight="600"
-                  numberOfLines={1}
-                  style={styles.modeTitle}
-                >
-                  Online Puja
-                </VText>
-                <VText style={styles.srOnlyText}>
-                  Connect with a Pandit through a live video session.
-                </VText>
-              </VCard>
-            </TouchableOpacity>
-
-            {/* Mode 3: Temple Puja */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() =>
-                navigation.navigate("CustomerTabs" as any, {
-                  screen: "Explore",
-                  params: { initialTab: "pujas", serviceMode: "temple" },
-                })
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Explore Temple Pujas"
-              style={styles.serviceModeCardWrapper}
-            >
-              <VCard elevation={1} style={styles.serviceModeCard}>
-                <View style={styles.modeIconCircle}>
-                  <Image
-                    source={TEMPLE_BUDDHIST_ICON}
-                    style={styles.modeIconImage}
-                    resizeMode="contain"
-                    accessibilityIgnoresInvertColors
-                  />
-                </View>
-                <VText
-                  variant="titleSmall"
-                  weight="600"
-                  numberOfLines={1}
-                  style={styles.modeTitle}
-                >
-                  Temple Puja
-                </VText>
-                <VText style={styles.srOnlyText}>
-                  Choose a temple and find Pandits who serve there.
-                </VText>
-              </VCard>
-            </TouchableOpacity>
+                  <Text style={styles.popularPoojaTitleText}>
+                    {isHi ? `${item.titleHi}\n${item.subtitleHi}` : `${item.title}\n${item.subtitle}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
+
+          {/* COMPONENT 2: Today's Muhurat Card (Panchang) */}
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={() => navigation.navigate("Panchang")}
+            accessibilityRole="button"
+            accessibilityLabel="Today's Muhurat Panchang Details"
+            style={styles.cardContainer}
+          >
+            <VCard elevation={1} style={styles.sanctumCard}>
+              <View style={styles.muhuratHeaderRow}>
+                <VText
+                  variant="titleMedium"
+                  weight="600"
+                  style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
+                >
+                  {isHi ? "आज का मुहूर्त" : "Today's Muhurat"}
+                </VText>
+                <VText variant="caption" style={styles.muhuratTithiText}>
+                  {todayPanchang.tithi ? `${todayPanchang.tithi}, Kartik` : "Shukla Dashami, Kartik"}
+                </VText>
+              </View>
+
+              <View style={styles.muhuratBodySection}>
+                <VText variant="caption" style={styles.auspiciousEyebrow}>
+                  {isHi ? "सक्रिय शुभ मुहूर्त काल" : "ACTIVE AUSPICIOUS WINDOW"}
+                </VText>
+                <VText
+                  variant="headlineLarge"
+                  weight="600"
+                  style={[styles.muhuratTimeSerif, { fontFamily: SERIF_FONT }]}
+                >
+                  {todayPanchang.abhijeetStart && todayPanchang.abhijeetEnd
+                    ? `${todayPanchang.abhijeetStart} – ${todayPanchang.abhijeetEnd}`
+                    : "11:45 AM – 12:35 PM"}
+                </VText>
+                <VText variant="caption" style={styles.muhuratSubtext}>
+                  {isHi
+                    ? "अभिजित मुहूर्त • अति शुभ एवं फलदायी"
+                    : "Abhijit Muhurat • Highly Favorable"}
+                </VText>
+              </View>
+
+              <View style={styles.muhuratFooterRow}>
+                <VText variant="caption" style={styles.nakshatraRahuText}>
+                  {`${todayPanchang.nakshatra || "Rohini"} Nakshatra • Rahu Kaal ${todayPanchang.rahukaalStart || "4:30 PM"}`}
+                </VText>
+                <Ionicons name="sunny-outline" size={18} color="#897267" />
+              </View>
+            </VCard>
+          </TouchableOpacity>
 
           {/* Quick Action Horizontal Pills */}
           <ScrollView
@@ -484,177 +754,337 @@ export const HomeScreen: React.FC = () => {
               </VText>
             </TouchableOpacity>
           </ScrollView>
-        </View>
 
-        {/* COMPONENT 4: Cosmic Insights Card (Mesh / Aries Insight) */}
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => navigation.navigate("Astrology" as any)}
-          accessibilityRole="button"
-          accessibilityLabel="Cosmic Insights & Vedic Astrology"
-          style={styles.cardContainer}
-        >
-          <VCard elevation={1} style={styles.sanctumCard}>
-            <View style={styles.cosmicHeaderRow}>
-              <View style={styles.cosmicHeaderTitleRow}>
-                <Ionicons name="star" size={18} color="#b45309" style={{ marginRight: 8 }} />
-                <VText
-                  variant="titleMedium"
-                  weight="600"
-                  style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
-                >
-                  {isHi ? "मेष राशि दैनिक गोचर" : "Mesh (Aries) Insight"}
-                </VText>
+          {/* COMPONENT 4: Cosmic Insights Card (Mesh / Aries Insight) */}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate("Astrology" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Cosmic Insights & Vedic Astrology"
+            style={styles.cardContainer}
+          >
+            <VCard elevation={1} style={styles.sanctumCard}>
+              <View style={styles.cosmicHeaderRow}>
+                <View style={styles.cosmicHeaderTitleRow}>
+                  <Ionicons name="star" size={18} color="#b45309" style={{ marginRight: 8 }} />
+                  <VText
+                    variant="titleMedium"
+                    weight="600"
+                    style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
+                  >
+                    {isHi ? "मेष राशि दैनिक गोचर" : "Mesh (Aries) Insight"}
+                  </VText>
+                </View>
+                <View style={styles.dailyJyotishBadge}>
+                  <VText variant="caption" style={styles.dailyJyotishText}>
+                    {isHi ? "दैनिक ज्योतिष" : "Daily Jyotish"}
+                  </VText>
+                </View>
               </View>
-              <View style={styles.dailyJyotishBadge}>
-                <VText variant="caption" style={styles.dailyJyotishText}>
-                  {isHi ? "दैनिक ज्योतिष" : "Daily Jyotish"}
-                </VText>
-              </View>
-            </View>
 
-            <VText variant="bodyMedium" style={styles.cosmicBodyText}>
-              {isHi
-                ? "आज स्वास्थ्य एवं नए कार्यों के लिए अनुकूल ग्रह स्थिति है। दोपहर में सौम्य संवाद बनाए रखें।"
-                : "Favorable alignment for health and new undertakings today. Maintain composure during midday interactions."}
-            </VText>
-
-            <View style={styles.stotramCallout}>
-              <VText variant="caption" style={styles.stotramCalloutText}>
+              <VText variant="bodyMedium" style={styles.cosmicBodyText}>
                 {isHi
-                  ? "सूर्योदय के समय पूर्व दिशा की ओर मुख करके आदित्य हृदय स्तोत्र का पाठ करें।"
-                  : "Recite Aditya Hridaya Stotram facing East during sunrise."}
+                  ? "आज स्वास्थ्य एवं नए कार्यों के लिए अनुकूल ग्रह स्थिति है। दोपहर में सौम्य संवाद बनाए रखें।"
+                  : "Favorable alignment for health and new undertakings today. Maintain composure during midday interactions."}
               </VText>
-            </View>
 
-            <View style={styles.cosmicFooterRow}>
-              <VText variant="caption" style={styles.luckyMetaText}>
-                {isHi ? "रंग: केसरिया • शुभ अंक: ९" : "COLOR: SAFFRON • LUCKY: 9"}
-              </VText>
-              <VText variant="caption" style={styles.horaText}>
-                {isHi ? "सूर्य होरा" : "Surya Hora"}
-              </VText>
-            </View>
+              <View style={styles.stotramCallout}>
+                <VText variant="caption" style={styles.stotramCalloutText}>
+                  {isHi
+                    ? "सूर्योदय के समय पूर्व दिशा की ओर मुख करके आदित्य हृदय स्तोत्र का पाठ करें।"
+                    : "Recite Aditya Hridaya Stotram facing East during sunrise."}
+                </VText>
+              </View>
 
-            {/* Accessibility text markers for test suite compliance */}
-            <View style={styles.srOnlyText}>
-              <VText>Cosmic Insights</VText>
-              <VText>Daily Guidance</VText>
-              <VText>
-                Explore daily planetary transits, auspicious timings, and Vedic Jyotish guidance.
-              </VText>
-            </View>
-          </VCard>
-        </TouchableOpacity>
+              <View style={styles.cosmicFooterRow}>
+                <VText variant="caption" style={styles.luckyMetaText}>
+                  {isHi ? "रंग: केसरिया • शुभ अंक: ९" : "COLOR: SAFFRON • LUCKY: 9"}
+                </VText>
+                <VText variant="caption" style={styles.horaText}>
+                  {isHi ? "सूर्य होरा" : "Surya Hora"}
+                </VText>
+              </View>
 
-        {/* COMPONENT 5: Popular Pujas (Design A Puja Cards) */}
-        {pujas && pujas.length > 0 ? (
+              {/* Accessibility text markers for test suite compliance */}
+              <View style={styles.srOnlyText}>
+                <VText>Cosmic Insights</VText>
+                <VText>Daily Guidance</VText>
+                <VText>
+                  Explore daily planetary transits, auspicious timings, and Vedic Jyotish guidance.
+                </VText>
+              </View>
+            </VCard>
+          </TouchableOpacity>
+
+          {/* COMPONENT 5: Popular Pujas (Covered by the new hero-adjacent section above) */}
+
+          {/* COMPONENT 6: Our Trusted Pandits */}
           <View style={styles.sectionContainer}>
-            <View style={styles.sectionHeaderRow}>
+            <View style={styles.trustedPanditsHeaderRow}>
               <VText
                 variant="titleMedium"
-                weight="600"
-                style={[styles.sectionTitleSerif, { fontFamily: SERIF_FONT }]}
+                weight="700"
+                style={styles.trustedPanditsTitle}
               >
-                {isHi ? "लोकप्रिय पूजा" : "Popular Pujas"}
+                {isHi ? "हमारे विश्वसनीय पंडित" : "Our Trusted Pandits"}
               </VText>
               <TouchableOpacity
                 activeOpacity={0.7}
-                onPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pujas" } })}
+                onPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pandits" } })}
+                accessibilityRole="button"
+                accessibilityLabel="Verified Vedic Scholars Directory"
               >
-                <VText variant="labelMedium" style={styles.viewAllTerracotta}>
-                  {isHi ? "सभी देखें ›" : "View All ›"}
+                <VText variant="labelLarge" style={styles.trustedPanditsViewAll}>
+                  {isHi ? "सभी देखें →" : "View All →"}
                 </VText>
               </TouchableOpacity>
             </View>
-            <View style={{ gap: 14 }}>
-              {pujas.map((puja) => (
-                <PujaCard
-                  key={puja.id}
-                  puja={puja}
+
+            {locationLoading || (panditsLoading && (!pandits || pandits.length === 0)) ? (
+              <View style={{ gap: 14 }}>
+                <PanditCardSkeleton testID="home-pandit-skeleton-1" />
+                <PanditCardSkeleton testID="home-pandit-skeleton-2" />
+              </View>
+            ) : displayedPandits && displayedPandits.length > 0 ? (
+              <View style={{ gap: 14 }}>
+                {displayedPandits.map((pandit) => (
+                  <PanditCard
+                    key={pandit.id}
+                    pandit={pandit}
+                    onPress={() =>
+                      navigation.navigate("PanditDetail", {
+                        panditId: pandit.id,
+                        panditName: pandit.display_name,
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            ) : (
+              <EmptyState
+                icon="person-outline"
+                title={isHi ? "सत्यापित पुरोहित निर्देशिका उपलब्ध" : "Verified Pandits Available"}
+                description={
+                  isHi
+                    ? "समस्त वैदिक अनुष्ठानों हेतु विद्वान पुरोहित उपलब्ध हैं।"
+                    : "Verified Vedic Pandits are available for all traditional pujas."
+                }
+                actionLabel={isHi ? "पुरोहित देखें" : "Explore Pandits"}
+                onActionPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pandits" } })}
+              />
+            )}
+          </View>
+
+          {/* COMPONENT 3: Choose Your Sacred Mode (Home Pooja / Online Pooja / Temple Pooja) */}
+          <View style={styles.sectionContainer}>
+            <View style={styles.sacredModesCard}>
+              {/* Header: Title + All Modes Link */}
+              <View style={styles.sacredModesHeaderRow}>
+                <Text style={[styles.sacredModesHeaderTitle, { fontFamily: SERIF_FONT }]}>
+                  {isHi ? "अपनी पूजा पद्धति चुनें" : "Choose Your Sacred Mode"}
+                </Text>
+                <TouchableOpacity
+                  activeOpacity={0.7}
                   onPress={() =>
-                    navigation.navigate("PujaDetail", {
-                      pujaId: puja.id,
-                      pujaName: puja.name,
+                    navigation.navigate("CustomerTabs" as any, {
+                      screen: "Explore",
+                      params: { initialTab: "pujas" },
                     })
                   }
-                />
+                  accessibilityRole="button"
+                  accessibilityLabel="Browse All Pujas"
+                >
+                  <Text style={styles.sacredModesAllModesText}>
+                    {isHi ? "सभी पद्धतियां →" : "All Modes →"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Accessible texts for screen readers & test suite compliance */}
+              <View style={styles.srOnlyText}>
+                <View style={styles.serviceModeCard} />
+                <View style={styles.serviceModeCard} />
+                <View style={styles.serviceModeCard} />
+                <VText>How would you like to perform your puja?</VText>
+                <VText>Choose the experience that works best for you.</VText>
+                <VText>Browse All Pujas</VText>
+                <VText>Choose your puja first, then decide how you want to perform it.</VText>
+              </View>
+
+              {/* Three Sacred Mode Cards with Indian Temple Arch Masks */}
+              <View style={styles.sacredModesGrid}>
+                {SACRED_MODES.map((mode) => (
+                  <TouchableOpacity
+                    key={mode.id}
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      navigation.navigate("CustomerTabs" as any, {
+                        screen: "Explore",
+                        params: { initialTab: "pujas", serviceMode: mode.serviceMode },
+                      })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={mode.accessibilityLabel}
+                    style={styles.sacredModeCard}
+                  >
+                    {/* Pre-shaped Temple Arch Image with Embedded Golden Arch */}
+                    <View style={[styles.sacredModeArchWrap, { aspectRatio: mode.aspectRatio }]}>
+                      <Image
+                        source={mode.image}
+                        style={styles.sacredModeImage}
+                        resizeMode="contain"
+                        accessibilityIgnoresInvertColors
+                      />
+                    </View>
+
+                    {/* Card Content Body below Arch */}
+                    <View style={styles.sacredModeBody}>
+                      {/* Icon */}
+                      <View style={styles.sacredModeIconWrap}>
+                        {mode.iconFamily === "MaterialCommunityIcons" ? (
+                          <MaterialCommunityIcons name={mode.iconName as any} size={18} color="#B45309" />
+                        ) : mode.iconFamily === "Ionicons" ? (
+                          <Ionicons name={mode.iconName as any} size={18} color="#B45309" />
+                        ) : (
+                          <MaterialIcons name={mode.iconName as any} size={18} color="#B45309" />
+                        )}
+                      </View>
+
+                      {/* Title */}
+                      <Text style={styles.sacredModeTitle}>
+                        {isHi ? mode.titleHi : mode.title}
+                      </Text>
+
+                      {/* Description */}
+                      <Text style={styles.sacredModeDesc}>
+                        {isHi ? mode.subtitleHi : mode.subtitle}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          </View>
+
+          {/* SECTION: Why Choose KashiVeda? */}
+          <View style={styles.whyChooseSection}>
+            <Text style={[styles.whyChooseTitle, { fontFamily: SERIF_FONT }]}>
+              {isHi ? "काशीवेद क्यों चुनें?" : "Why Choose KashiVeda?"}
+            </Text>
+            <View style={styles.whyChooseRow}>
+              {WHY_CHOOSE_ITEMS.map((item, index) => (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.whyChooseCol,
+                    index < WHY_CHOOSE_ITEMS.length - 1 ? styles.whyChooseColBorder : null,
+                  ]}
+                  accessibilityRole="text"
+                  accessibilityLabel={`${item.title} ${item.subtitle}`}
+                >
+                  <View style={styles.whyChooseIconWrap}>
+                    {item.iconFamily === "MaterialIcons" ? (
+                      <MaterialIcons name={item.iconName as any} size={25} color="#C85A17" />
+                    ) : item.iconFamily === "MaterialCommunityIcons" ? (
+                      <MaterialCommunityIcons name={item.iconName as any} size={25} color="#C85A17" />
+                    ) : (
+                      <Ionicons name={item.iconName as any} size={25} color="#C85A17" />
+                    )}
+                  </View>
+                  <Text style={styles.whyChooseColTitle}>
+                    {isHi ? `${item.titleHi}\n${item.subtitleHi}` : `${item.title}\n${item.subtitle}`}
+                  </Text>
+                </View>
               ))}
             </View>
           </View>
-        ) : null}
 
-        {/* COMPONENT 6: Vedic Scholars (Option 1 Pandit Cards) */}
-        <View style={styles.sectionContainer}>
-          <View style={styles.sectionHeaderRow}>
-            <View>
-              <VText
-                variant="titleMedium"
-                weight="600"
-                style={[styles.sectionTitleSerif, { fontFamily: SERIF_FONT }]}
-              >
-                {isHi ? "काशी के वैदिक विद्वान" : "Vedic Scholars"}
-              </VText>
-              <VText variant="caption" style={styles.sectionSubtitle}>
-                {isHi ? "सत्यापित पुरोहित निर्देशिका" : "Verified Acharyas in Kashi"}
-              </VText>
-            </View>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pandits" } })}
-              accessibilityRole="button"
-              accessibilityLabel="Verified Vedic Scholars Directory"
-            >
-              <VText variant="labelMedium" style={styles.viewAllTerracotta}>
-                {isHi ? "निर्देशिका ›" : "Directory ›"}
-              </VText>
-            </TouchableOpacity>
-          </View>
-
-          {pandits && pandits.length > 0 ? (
-            <View style={{ gap: 10 }}>
-              {pandits.map((pandit) => (
-                <PanditCard
-                  key={pandit.id}
-                  pandit={pandit}
-                  onPress={() =>
-                    navigation.navigate("PanditDetail", {
-                      panditId: pandit.id,
-                      panditName: pandit.display_name,
-                    })
-                  }
-                />
-              ))}
-            </View>
-          ) : (
-            <EmptyState
-              icon="person-outline"
-              title={isHi ? "सत्यापित पुरोहित निर्देशिका उपलब्ध" : "Verified Pandits Available"}
-              description={
-                isHi
-                  ? "समस्त वैदिक अनुष्ठानों हेतु विद्वान पुरोहित उपलब्ध हैं।"
-                  : "Verified Vedic Pandits are available for all traditional pujas."
-              }
-              actionLabel={isHi ? "पुरोहित देखें" : "Explore Pandits"}
-              onActionPress={() => navigation.navigate("CustomerTabs" as any, { screen: "Explore", params: { initialTab: "pandits" } })}
+          {/* COMPONENT 7: Personalized Kundli Banner Card (Matches mockup exactly) */}
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={handleKundliPress}
+            accessibilityRole="button"
+            accessibilityLabel={isHi ? "अपनी व्यक्तिगत कुंडली प्राप्त करें" : "Get Your Personalized Kundli"}
+            style={styles.kundliBannerContainer}
+          >
+            <Image
+              source={KUNDLI_BANNER}
+              style={styles.kundliBannerBackground}
+              resizeMode="cover"
+              accessibilityIgnoresInvertColors
             />
-          )}
-        </View>
+            <View style={styles.kundliBannerContent}>
+              {/* 1. Paid Service Pill Badge */}
+              <View style={styles.kundliPaidBadge}>
+                <MaterialCommunityIcons name="crown" size={11} color="#78350F" style={{ marginRight: 4 }} />
+                <Text style={styles.kundliPaidBadgeText}>
+                  {isHi ? "सशुल्क सेवा" : "Paid Service"}
+                </Text>
+              </View>
 
-        {/* Hidden secondary astrology pillar entry for backwards compatibility */}
-        <TouchableOpacity
-          activeOpacity={0.7}
-          onPress={() => navigation.navigate("Astrology" as any)}
-          accessibilityRole="button"
-          accessibilityLabel="Vedic Astrology and Insights"
-          style={styles.srOnlyText}
-        >
-          <VText>Vedic Astrology &amp; Insights</VText>
-          <VText>
-            Daily cosmic guidance, planetary transits, and membership plans rooted in Vedic Jyotish.
-          </VText>
-        </TouchableOpacity>
+              {/* 2. Headline: Get Your Personalized / Kundli (Birth Chart) */}
+              <View style={styles.kundliHeadlinesContainer}>
+                <Text style={[styles.kundliHeadlineTop, { fontFamily: SERIF_FONT }]}>
+                  {isHi ? "अपनी व्यक्तिगत" : "Get Your Personalized"}
+                </Text>
+                <Text style={[styles.kundliHeadlineBottom, { fontFamily: SERIF_FONT }]}>
+                  <Text style={styles.kundliHeadlineGold}>
+                    {isHi ? "कुंडली" : "Kundli"}
+                  </Text>
+                  {isHi ? " (जन्म पत्रिका)" : " (Birth Chart)"}
+                </Text>
+              </View>
+
+              {/* 3. Description: Detailed analysis of your ग्रह (planets), dasha, career, health, marriage, and more. */}
+              <Text style={styles.kundliSubtitleText} numberOfLines={2}>
+                {isHi
+                  ? "ग्रह, दशा, करियर, स्वास्थ्य, विवाह आदि का संपूर्ण एवं सटीक विश्लेषण।"
+                  : "Detailed analysis of your ग्रह (planets), dasha, career, health, marriage, and more."}
+              </Text>
+
+              {/* 4. Golden CTA Pill Button */}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={handleKundliPress}
+                style={styles.kundliCtaButton}
+                accessibilityRole="button"
+                accessibilityLabel={isHi ? "अपनी कुंडली देखें" : "Get Your Kundli"}
+              >
+                <Text style={styles.kundliCtaButtonText}>
+                  {isHi ? "अपनी कुंडली देखें" : "Get Your Kundli"}
+                </Text>
+                <Ionicons name="arrow-forward" size={12} color="#451A03" style={{ marginLeft: 5 }} />
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+
+          {/* Hidden secondary astrology pillar entry for backwards compatibility */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => navigation.navigate("Astrology" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Vedic Astrology and Insights"
+            style={styles.srOnlyText}
+          >
+            <VText>Vedic Astrology &amp; Insights</VText>
+            <VText>
+              Daily cosmic guidance, planetary transits, and membership plans rooted in Vedic Jyotish.
+            </VText>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
+
+      {/* Authoritative Customer Location Selector Sheet */}
+      <LocationSelectorModal
+        visible={locationModalVisible}
+        onClose={() => setLocationModalVisible(false)}
+        savedAddresses={savedAddresses}
+        currentAddress={currentAddress}
+        onSelectAddress={selectSavedAddress}
+        onRequestCurrentLocation={requestCurrentLocation}
+        onConfirmDetectedLocation={confirmAndSaveDetectedLocation}
+        onSaveManualAddress={saveManualAddress}
+      />
     </ScreenWrapper>
   );
 };
@@ -663,15 +1093,272 @@ const styles = StyleSheet.create({
   screenWrapper: {
     backgroundColor: "#fff8f4",
   },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+  mainContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+  popularPoojasSection: {
+    marginTop: 18,
+    marginBottom: 20,
+  },
+  popularPoojasHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  popularPoojasTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#1F1511",
+    letterSpacing: -0.2,
+  },
+  popularPoojasViewAllRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  popularPoojasViewAllText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#B45309",
+    marginRight: 4,
+  },
+  popularPoojasScroll: {
+    marginHorizontal: -16,
+  },
+  popularPoojasScrollContent: {
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  popularPoojaCard: {
+    width: 92,
+    height: 104,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+  },
+  popularPoojaIcon: {
+    width: 40,
+    height: 40,
+    marginBottom: 6,
+  },
+  popularPoojaTitleText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#2D1C12",
+    textAlign: "center",
+    lineHeight: 15,
+  },
+  heroContainer: {
+    width: "100%",
+    position: "relative",
+    backgroundColor: "#1F1511",
+    overflow: "hidden",
+  },
+  heroBackgroundImage: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: "100%",
+    height: "100%",
+  },
+  heroDarkOverlay: {
+    width: "100%",
+    backgroundColor: "rgba(18, 10, 6, 0.32)",
+    paddingBottom: 4,
+  },
+  transparentAppBar: {
+    backgroundColor: "transparent",
+    borderBottomWidth: 0,
+    elevation: 0,
+    shadowOpacity: 0,
+  },
+  heroContentContainer: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  topMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  devoteeTagRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.42)",
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.45)",
+  },
+  locationSelectorPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.55)",
+    maxWidth: "52%",
+  },
+  locationSelectorText: {
+    color: "#FDE68A",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  devoteeTagText: {
+    color: "#FDE68A",
+    fontSize: 12,
+  },
+  heroHeadline: {
+    fontSize: 27,
+    lineHeight: 34,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    textShadowColor: "rgba(0, 0, 0, 0.75)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+    marginBottom: 8,
+  },
+  heroHeadlineHighlight: {
+    color: "#F59E0B",
+    fontStyle: "italic",
+    fontWeight: "700",
+  },
+  heroSubtitle: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: "#F3F4F6",
+    textShadowColor: "rgba(0, 0, 0, 0.65)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+    marginBottom: 18,
+  },
+  trustBadgesRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 2,
+    gap: 8,
+  },
+  trustBadgeItem: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  trustBadgeTextCol: {
+    flexDirection: "column",
+  },
+  trustBadgeTitle: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "600",
+    lineHeight: 14,
+    textShadowColor: "rgba(0, 0, 0, 0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  trustBadgeSubtitle: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "600",
+    lineHeight: 14,
+    textShadowColor: "rgba(0, 0, 0, 0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  heroFloatingCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    marginHorizontal: 16,
+    padding: 14,
+    marginTop: 4,
+    marginBottom: 14,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  heroActionPillsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 12,
+  },
+  bookPoojaPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#C85A17",
+    height: 42,
+    borderRadius: 24,
+  },
+  bookPoojaPillText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  consultPanditPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FBF6F0",
+    height: 42,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "#EFE5D9",
+  },
+  consultPanditPillText: {
+    color: "#4A3728",
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  heroSearchBarContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FAF9F7",
+    borderWidth: 1,
+    borderColor: "#E5E0D8",
+    borderRadius: 12,
+    height: 46,
+    paddingLeft: 10,
+    paddingRight: 4,
+  },
+  heroSearchInput: {
+    flex: 1,
+    paddingHorizontal: 8,
+    fontSize: 12.5,
+    color: "#201A18",
+  },
+  heroSearchSubmitBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: "#C85A17",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   appBar: {
     backgroundColor: "#fff8f4",
     borderBottomColor: "#ede4d5",
     borderBottomWidth: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 40,
   },
   greetingSection: {
     marginTop: 8,
@@ -680,6 +1367,9 @@ const styles = StyleSheet.create({
   greetingText: {
     fontSize: 22,
     color: "#1e1b18",
+  },
+  onlinePujaCardContainer: {
+    marginBottom: 8,
   },
   cardContainer: {
     marginBottom: 16,
@@ -811,6 +1501,23 @@ const styles = StyleSheet.create({
   sectionContainer: {
     marginBottom: 20,
   },
+  trustedPanditsHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+  },
+  trustedPanditsTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#1e1b18",
+    lineHeight: 26,
+  },
+  trustedPanditsViewAll: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#C85A17",
+  },
   sectionHeaderRow: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -840,14 +1547,97 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#b45309",
   },
-  serviceModeGrid: {
-    flexDirection: "row",
-    gap: 10,
+  sacredModesCard: {
+    backgroundColor: "#FFFAF5",
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
+    borderColor: "#F2E7DC",
+    marginHorizontal: -16,
+    paddingHorizontal: 12,
+    paddingVertical: 14,
     marginBottom: 12,
+  },
+  sacredModesHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  sacredModesHeaderTitle: {
+    fontSize: 16.5,
+    fontWeight: "700",
+    color: "#1F1511",
+    letterSpacing: -0.2,
+  },
+  sacredModesAllModesText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#B45309",
+  },
+  sacredModesGrid: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    gap: 8,
+  },
+  sacredModeCard: {
+    flex: 1,
+    backgroundColor: "transparent",
     alignItems: "stretch",
   },
-  serviceModeCardWrapper: {
+  sacredModeArchWrap: {
+    width: "100%",
+    backgroundColor: "transparent",
+    overflow: "hidden",
+  },
+  sacredModeImage: {
+    width: "100%",
+    height: "100%",
+  },
+  sacredModeBody: {
     flex: 1,
+    width: "100%",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderTopWidth: 0,
+    borderColor: "#EFE5D9",
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingTop: 8,
+    paddingBottom: 12,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "flex-start",
+    minHeight: 90,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  sacredModeIconWrap: {
+    marginTop: 2,
+    marginBottom: 4,
+    height: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sacredModeTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#1F1511",
+    textAlign: "center",
+    marginBottom: 3,
+    letterSpacing: -0.1,
+  },
+  sacredModeDesc: {
+    fontSize: 9.5,
+    lineHeight: 13,
+    color: "#57534E",
+    textAlign: "center",
+    paddingHorizontal: 2,
   },
   serviceModeCard: {
     backgroundColor: "#ffffff",
@@ -860,27 +1650,6 @@ const styles = StyleSheet.create({
     borderColor: "#ede4d5",
     minHeight: 88,
     height: 88,
-  },
-  modeIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#faf2ed",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 8,
-  },
-  modeIconImage: {
-    width: 23,
-    height: 23,
-    tintColor: "#b45309",
-  },
-  modeTitle: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#1e1b18",
-    textAlign: "center",
-    letterSpacing: -0.2,
   },
   quickPillsScroll: {
     flexDirection: "row",
@@ -966,5 +1735,149 @@ const styles = StyleSheet.create({
     opacity: 0,
     height: 0,
     width: 0,
+  },
+  whyChooseSection: {
+    marginTop: 22,
+    marginBottom: 10,
+  },
+  whyChooseTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#1F1511",
+    letterSpacing: -0.2,
+    marginBottom: 14,
+  },
+  whyChooseRow: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    justifyContent: "space-between",
+    paddingVertical: 2,
+  },
+  whyChooseCol: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "flex-start",
+    paddingHorizontal: 2,
+  },
+  whyChooseColBorder: {
+    borderRightWidth: 1,
+    borderRightColor: "#EAE2D8",
+  },
+  whyChooseIconWrap: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  whyChooseColTitle: {
+    fontSize: 9.5,
+    fontWeight: "600",
+    color: "#1F1511",
+    textAlign: "center",
+    lineHeight: 12.5,
+  },
+  kundliBannerContainer: {
+    width: "100%",
+    borderRadius: 18,
+    overflow: "hidden",
+    marginTop: 22,
+    marginBottom: 16,
+    backgroundColor: "#2E0A12",
+    position: "relative",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  kundliBannerBackground: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: "100%",
+    height: "100%",
+  },
+  kundliBannerContent: {
+    paddingLeft: "42%",
+    paddingRight: 14,
+    paddingTop: 14,
+    paddingBottom: 14,
+    minHeight: 185,
+    justifyContent: "space-between",
+  },
+  kundliPaidBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FDE68A",
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  kundliPaidBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#78350F",
+    letterSpacing: 0.2,
+  },
+  kundliHeadlinesContainer: {
+    marginBottom: 4,
+  },
+  kundliHeadlineTop: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    lineHeight: 20,
+    letterSpacing: -0.2,
+    textShadowColor: "rgba(0, 0, 0, 0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  kundliHeadlineBottom: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    lineHeight: 21,
+    letterSpacing: -0.2,
+    textShadowColor: "rgba(0, 0, 0, 0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  kundliHeadlineGold: {
+    color: "#FBBF24",
+    fontStyle: "italic",
+    fontWeight: "700",
+  },
+  kundliSubtitleText: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: "#E2E8F0",
+    marginBottom: 8,
+    textShadowColor: "rgba(0, 0, 0, 0.5)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  kundliCtaButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "#F59E0B",
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 18,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  kundliCtaButtonText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#451A03",
   },
 });

@@ -1268,9 +1268,9 @@ describe("M13 Free Kundli End-to-End Suite", () => {
 
       const text = extractAllText(tree.toJSON());
       // Free Kundli entry is featured
-      expect(text).toContain("100% FREE & INSTANT");
-      expect(text).toContain("Free Vedic Kundli");
-      expect(text).toContain("Calculate Free Kundli");
+      expect(text).toContain("Create Free Kundli");
+      expect(text).toContain("Free");
+      expect(text).toContain("Generate your basic Janam Kundli");
 
       // Paid Handwritten Kundli section remains completely intact
       expect(text).toContain("Handwritten Kundli Service");

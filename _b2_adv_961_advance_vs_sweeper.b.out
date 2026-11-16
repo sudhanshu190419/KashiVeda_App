@@ -1,0 +1,3 @@
+BEGIN
+{"success": true, "executed_at": "2026-11-12T22:42:48.31277+05:30", "expired_orders": 0, "cancelled_bookings": 0, "expired_reschedules": 0}
+COMMIT

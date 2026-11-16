@@ -1,0 +1,98 @@
+{
+  "customer": {
+    "id": "16a9458b-930a-4bec-97d4-d8e335f8ad43",
+    "email": "kashi.balance.qa.1794595909648@gmail.com",
+    "password": "KashiTest#2026"
+  },
+  "customerToken": "eyJhbGciOiJFUzI1NiIsImtpZCI6IjNmYmNkZjUwLWQ3N2QtNGQ0Yi1iNjU3LTQwZjQ0ZjY4Zjk4NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3dmb3ZuZWVkbXdldHhuemhob2JoLnN1cGFiYXNlLmNvL2F1dGgvdjEiLCJzdWIiOiIxNmE5NDU4Yi05MzBhLTRiZWMtOTdkNC1kOGUzMzVmOGFkNDMiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjoxNzk0NTk5NTExLCJpYXQiOjE3OTQ1OTU5MTEsImVtYWlsIjoia2FzaGkuYmFsYW5jZS5xYS4xNzk0NTk1OTA5NjQ4QGdtYWlsLmNvbSIsInBob25lIjoiIiwiYXBwX21ldGFkYXRhIjp7InByb3ZpZGVyIjoiZW1haWwiLCJwcm92aWRlcnMiOlsiZW1haWwiXX0sInVzZXJfbWV0YWRhdGEiOnsiZGlzcGxheV9uYW1lIjoiQmFsYW5jZSBRQSIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlfSwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJhYWwiOiJhYWwxIiwiYW1yIjpbeyJtZXRob2QiOiJwYXNzd29yZCIsInRpbWVzdGFtcCI6MTc5NDU5NTkxMX1dLCJzZXNzaW9uX2lkIjoiZGFjN2ZhNGMtNTBhYS00MWIxLWIzZjYtMWMyNzlhMGQ4ZmUxIiwiaXNfYW5vbnltb3VzIjpmYWxzZX0.jjupDwtCAgKoZesrY50mUbf1QlFQQC8BMmO_gCXR7lmqDMkXwDhQRNywT_Qg1_VQRNkOqOBxhQ_DDVh9jtAIlg",
+  "bookings": {
+    "A": {
+      "booking": {
+        "id": "121defcc-1e7f-4620-87a9-7fdb6ff2a9f2",
+        "booking_number": "KV-BK-20261113-BD2385",
+        "status": "payment_pending",
+        "total_amount": 1000,
+        "advance_amount": 500,
+        "balance_amount": 500,
+        "advance_percent": 50,
+        "service_mode": "remote",
+        "scheduled_start_at": "2026-11-16T04:30:00+00:00"
+      },
+      "orders": [
+        {
+          "id": "6f0fc53e-cf86-44a5-a16c-77a4a95dd616",
+          "purpose": "booking_advance",
+          "amount": 500,
+          "status": "created",
+          "provider_order_id": null,
+          "due_at": "2026-11-13T19:21:54.19794+00:00"
+        }
+      ],
+      "plannedPrice": 1000
+    },
+    "B": {
+      "booking": {
+        "id": "8365f61a-32c9-4cfe-b7eb-c6d882d0c499",
+        "booking_number": "KV-BK-20261113-F6876F",
+        "status": "payment_pending",
+        "total_amount": 1200,
+        "advance_amount": 600,
+        "balance_amount": 600,
+        "advance_percent": 50,
+        "service_mode": "remote",
+        "scheduled_start_at": "2026-11-16T06:30:00+00:00"
+      },
+      "orders": [
+        {
+          "id": "16b1af3d-db4e-4eb5-b302-8f8a52bee955",
+          "purpose": "booking_advance",
+          "amount": 600,
+          "status": "created",
+          "provider_order_id": null,
+          "due_at": "2026-11-13T19:21:55.205539+00:00"
+        }
+      ],
+      "plannedPrice": 1200
+    },
+    "C": {
+      "booking": {
+        "id": "e088124f-328c-4251-bf73-72733653280c",
+        "booking_number": "KV-BK-20261113-1E66B1",
+        "status": "payment_pending",
+        "total_amount": 800,
+        "advance_amount": 400,
+        "balance_amount": 400,
+        "advance_percent": 50,
+        "service_mode": "remote",
+        "scheduled_start_at": "2026-11-16T08:30:00+00:00"
+      },
+      "orders": [
+        {
+          "id": "3d578f77-da4b-4e5a-a001-7aebe60994b2",
+          "purpose": "booking_advance",
+          "amount": 400,
+          "status": "created",
+          "provider_order_id": null,
+          "due_at": "2026-11-13T19:21:56.060722+00:00"
+        }
+      ],
+      "plannedPrice": 800
+    }
+  },
+  "priceBackup": {
+    "remote_price": 55,
+    "home_price": 49
+  },
+  "dbTests": {
+    "bookingD": "59a23cce-544a-4079-8917-c5f1534b8484",
+    "orderX": "a507a431-a43f-445c-b132-4ff0b3b591bd",
+    "orderY": "0511a1de-04cb-4b6b-ac5d-0a7ff423556d",
+    "orderZ": "76ae4f83-fda6-4b3c-9afb-37ca122f5dcc",
+    "orderW": "4cc11bea-acdf-428a-bdd0-319d8d6ed2e8",
+    "tx1": "4e0a2812-f03e-4509-b45f-dc8eea53258a",
+    "tx2": "575161ad-71c5-4ef2-b46e-70c12eb82a6e",
+    "refundIds": [
+      "b78fda2f-6222-4910-a2ca-2a67532e2173"
+    ]
+  }
+}

@@ -13,97 +13,100 @@ import {
 export const kundliService = {
   /**
    * Fetch all verified, active Pandits offering Kundli services.
-   * Enforces backend constraints: kundli_enabled = true, verification_status = 'approved', public_status = 'available'.
+   *
+   * Reads through the SECURITY DEFINER RPC get_customer_pandits(): customers have no
+   * SELECT policy on pandit_profiles, so the previous direct table read always came
+   * back empty (or with a null embedded profile) for authenticated customers. The RPC
+   * already enforces verification_status = 'approved' and, with
+   * p_booking_eligible_only, public_status = 'available'. Kundli-specific filters
+   * (kundli_enabled, price > 0) are applied below; it exposes only public fields.
+   *
+   * The RPC clamps p_limit to 50 (065: LEAST(GREATEST(limit,1),50)) and sorts by its
+   * discovery score, so filtering only the first page could drop Kundli-enabled
+   * Pandits that rank lower. We therefore page through the directory (bounded) until
+   * a short page is returned.
    */
   async getKundliPandits(): Promise<KundliPandit[]> {
-    const { data, error } = await supabase
-      .from("pandit_profiles")
-      .select(`
-        id,
-        user_id,
-        bio,
-        years_experience,
-        languages,
-        kundli_enabled,
-        kundli_price,
-        kundli_turnaround_days,
-        verification_status,
-        public_status,
-        profiles:user_id (
-          display_name,
-          avatar_url
-        )
-      `)
-      .eq("kundli_enabled", true)
-      .eq("verification_status", "approved")
-      .eq("public_status", "available")
-      .gt("kundli_price", 0)
-      .order("years_experience", { ascending: false });
+    const PAGE_SIZE = 50; // server-side maximum for get_customer_pandits
+    const MAX_PAGES = 10; // hard bound (500 directory rows) to keep one call bounded
+    const rows: any[] = [];
 
-    if (error) {
-      throw new Error(error.message || "Failed to load Kundli astrologers.");
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const { data, error } = await supabase.rpc("get_customer_pandits", {
+        p_limit: PAGE_SIZE,
+        p_offset: page * PAGE_SIZE,
+        p_booking_eligible_only: true,
+      });
+
+      if (error) {
+        throw new Error(error.message || "Failed to load Kundli astrologers.");
+      }
+
+      const pageRows = (data as any[]) || [];
+      rows.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) break;
     }
 
-    return (data || []).map((row: any) => ({
-      id: row.id,
-      user_id: row.user_id,
-      display_name: row.profiles?.display_name || "Vedic Astrologer",
-      avatar_url: row.profiles?.avatar_url || null,
-      bio: row.bio || null,
-      experience_years: row.years_experience ?? null,
-      languages: row.languages ?? [],
-      kundli_enabled: Boolean(row.kundli_enabled),
-      kundli_price: Number(row.kundli_price || 0),
-      kundli_turnaround_days: row.kundli_turnaround_days ?? null,
-      verification_status: row.verification_status,
-      public_status: row.public_status,
-    }));
+    return rows
+      .filter(
+        (row) =>
+          Boolean(row?.kundli_enabled) &&
+          Number(row?.kundli_price || 0) > 0 &&
+          row?.public_status === "available"
+      )
+      .sort((a, b) => Number(b?.years_experience ?? 0) - Number(a?.years_experience ?? 0))
+      .map((row: any) => ({
+        id: row.id,
+        user_id: row.user_id || "",
+        display_name: row.display_name || "Vedic Astrologer",
+        avatar_url: row.avatar_url || null,
+        bio: row.bio || null,
+        experience_years: row.years_experience ?? null,
+        languages: row.languages ?? [],
+        kundli_enabled: Boolean(row.kundli_enabled),
+        kundli_price: Number(row.kundli_price || 0),
+        kundli_turnaround_days: row.kundli_turnaround_days ?? null,
+        verification_status: row.verification_status || "approved",
+        public_status: row.public_status || "available",
+        rating_avg: row.rating_avg ?? null,
+        rating_count: row.rating_count ?? null,
+      }));
   },
 
   /**
    * Fetch a single Kundli Pandit by ID.
+   *
+   * Uses the customer-facing SECURITY DEFINER RPC (the direct pandit_profiles read is
+   * filtered by RLS for customers). Returns null when the RPC has no public identity
+   * for the id (unapproved/inactive Pandit).
    */
   async getKundliPanditById(panditId: string): Promise<KundliPandit | null> {
-    const { data, error } = await supabase
-      .from("pandit_profiles")
-      .select(`
-        id,
-        user_id,
-        bio,
-        years_experience,
-        languages,
-        kundli_enabled,
-        kundli_price,
-        kundli_turnaround_days,
-        verification_status,
-        public_status,
-        profiles:user_id (
-          display_name,
-          avatar_url
-        )
-      `)
-      .eq("id", panditId)
-      .maybeSingle();
+    const { data, error } = await supabase.rpc("get_customer_pandit_detail", {
+      p_pandit_id: panditId,
+    });
 
     if (error) {
       throw new Error(error.message || "Failed to load Pandit details.");
     }
 
-    if (!data) return null;
+    const pandit = (data as any)?.pandit;
+    if (!pandit || !pandit.id) return null;
 
     return {
-      id: data.id,
-      user_id: data.user_id,
-      display_name: (data as any).profiles?.display_name || "Vedic Astrologer",
-      avatar_url: (data as any).profiles?.avatar_url || null,
-      bio: data.bio || null,
-      experience_years: data.years_experience ?? null,
-      languages: data.languages ?? [],
-      kundli_enabled: Boolean(data.kundli_enabled),
-      kundli_price: Number(data.kundli_price || 0),
-      kundli_turnaround_days: data.kundli_turnaround_days ?? null,
-      verification_status: data.verification_status,
-      public_status: data.public_status,
+      id: pandit.id,
+      user_id: "",
+      display_name: pandit.display_name || "Vedic Astrologer",
+      avatar_url: pandit.avatar_url || null,
+      bio: pandit.bio || null,
+      experience_years: pandit.years_experience ?? null,
+      languages: pandit.languages ?? [],
+      kundli_enabled: Boolean(pandit.kundli_enabled),
+      kundli_price: Number(pandit.kundli_price || 0),
+      kundli_turnaround_days: pandit.kundli_turnaround_days ?? null,
+      verification_status: pandit.verification_status || "approved",
+      public_status: pandit.public_status || "available",
+      rating_avg: pandit.rating_avg ?? null,
+      rating_count: pandit.rating_count ?? null,
     };
   },
 

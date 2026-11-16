@@ -10,13 +10,15 @@ export type AuthStackParamList = {
 export type CustomerTabParamList = {
   Home: undefined;
   Explore: { initialTab?: "pujas" | "pandits"; serviceMode?: "home" | "temple" | "remote" } | undefined;
-  Bookings: undefined;
   Kundli: undefined;
+  Temples: undefined;
   Profile: undefined;
 };
 
 export type CustomerStackParamList = {
   CustomerTabs: { screen?: keyof CustomerTabParamList; params?: any } | undefined;
+  Bookings: undefined;
+  TempleDetail: { templeId: string; templeName?: string };
   Panchang: undefined;
   PujaCategoryList: undefined;
   PujaList: {
@@ -41,6 +43,8 @@ export type CustomerStackParamList = {
     pujaName?: string;
     panditId?: string;
     serviceMode?: "home" | "temple" | "remote";
+    templeId?: string;
+    templeName?: string;
   };
   BookingPayment: {
     bookingId: string;
@@ -52,8 +56,10 @@ export type CustomerStackParamList = {
     isBalancePayment?: boolean;
     isFullPayment?: boolean;
     totalAmount?: number;
+    /** Opened from an unresolved earlier balance attempt: start unconfirmed, never Pay first. */
+    awaitingConfirmation?: boolean;
   };
-  BookingSuccess: { bookingId: string };
+  BookingSuccess: { bookingId: string; isBalancePayment?: boolean; amountPaid?: number };
   BookingDetail: { bookingId: string };
   KundliWizard: { panditId?: string; panditName?: string } | undefined;
   KundliPayment: {
@@ -91,6 +97,8 @@ export type CustomerStackParamList = {
     serverUrl: string;
     pujaName: string;
     panditName: string;
+    scheduledEndAt?: string;
+    cutoffAt?: string;
   };
   SavedAddresses: undefined;
   KundliProfiles: undefined;
@@ -114,6 +122,8 @@ export type PanditStackParamList = {
     token: string;
     serverUrl: string;
     pujaName: string;
+    scheduledEndAt?: string;
+    cutoffAt?: string;
   };
   PanditEarnings: undefined;
   PanditServiceLocation: undefined;

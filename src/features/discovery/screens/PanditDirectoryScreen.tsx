@@ -1,5 +1,5 @@
 // src/features/discovery/screens/PanditDirectoryScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
@@ -27,10 +27,12 @@ import { useTheme } from "../../../shared/theme/index.ts";
 import { useLanguage } from "../../../shared/i18n/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
-import { bookingService } from "../../booking/services/bookingService.ts";
+import { useCustomerLocation } from "../../address/hooks/useCustomerLocation.ts";
+import { LocationSelectorModal } from "../../address/components/LocationSelectorModal.tsx";
 import { usePanditDirectory } from "../hooks/usePanditDirectory.ts";
 import { ServiceMode } from "../types/discovery.ts";
 import { PanditCard } from "../components/PanditCard.tsx";
+import { sortPanditsCanonical } from "../utils/panditSorting.ts";
 
 type PanditDirectoryRouteProp = RouteProp<CustomerStackParamList, "PanditDirectory">;
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
@@ -47,42 +49,31 @@ export const PanditDirectoryScreen: React.FC = () => {
   const [search, setSearch] = useState<string>("");
   const [selectedMode, setSelectedMode] = useState<ServiceMode | undefined>(initialMode);
   const [selectedInstitution, setSelectedInstitution] = useState<string>("all");
-  const [userCoords, setUserCoords] = useState<{ latitude?: number; longitude?: number }>({});
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [locationModalVisible, setLocationModalVisible] = useState<boolean>(false);
 
-  useEffect(() => {
-    let isMounted = true;
-    bookingService
-      .fetchCustomerAddresses()
-      .then((addresses) => {
-        if (!isMounted) return;
-        if (addresses && addresses.length > 0) {
-          const defaultAddr = addresses.find((a) => a.is_default) || addresses[0];
-          if (defaultAddr.latitude && defaultAddr.longitude) {
-            setUserCoords({ latitude: defaultAddr.latitude, longitude: defaultAddr.longitude });
-            return;
-          }
-        }
-        // Fallback to canonical Kashi / Varanasi center coordinates
-        setUserCoords({ latitude: 25.3176, longitude: 82.9739 });
-      })
-      .catch(() => {
-        if (isMounted) {
-          setUserCoords({ latitude: 25.3176, longitude: 82.9739 });
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const {
+    currentAddress,
+    savedAddresses,
+    locationLabel,
+    coordinates: userCoords,
+    city: userCity,
+    loading: locationLoading,
+    requestCurrentLocation,
+    confirmAndSaveDetectedLocation,
+    selectSavedAddress,
+    saveManualAddress,
+    refreshLocation,
+  } = useCustomerLocation(isHi);
 
   const { pandits, loading, error, refresh } = usePanditDirectory({
     pujaServiceId,
     serviceMode: selectedMode,
-    latitude: selectedMode === "home" ? userCoords.latitude : undefined,
-    longitude: selectedMode === "home" ? userCoords.longitude : undefined,
+    latitude: userCoords?.latitude,
+    longitude: userCoords?.longitude,
+    city: userCity || undefined,
     limit: 50,
+    enabled: !locationLoading,
   });
 
   const handleRefresh = async () => {
@@ -94,25 +85,30 @@ export const PanditDirectoryScreen: React.FC = () => {
     }
   };
 
-  const filteredPandits = pandits.filter((p) => {
-    // Institution filter
-    if (selectedInstitution !== "all") {
-      const bioLower = (p.bio || "").toLowerCase();
-      if (selectedInstitution === "ssu" && !bioLower.includes("sampurnanand") && !bioLower.includes("ssu") && !bioLower.includes("सम्पूर्णानंद")) {
-        return false;
+  const filteredPandits = useMemo(() => {
+    const result = pandits.filter((p) => {
+      // Institution filter
+      if (selectedInstitution !== "all") {
+        const bioLower = (p.bio || "").toLowerCase();
+        if (selectedInstitution === "ssu" && !bioLower.includes("sampurnanand") && !bioLower.includes("ssu") && !bioLower.includes("सम्पूर्णानंद")) {
+          return false;
+        }
+        if (selectedInstitution === "bhu" && !bioLower.includes("bhu") && !bioLower.includes("बीएचयू") && !bioLower.includes("काशी हिन्दू")) {
+          return false;
+        }
       }
-      if (selectedInstitution === "bhu" && !bioLower.includes("bhu") && !bioLower.includes("बीएचयू") && !bioLower.includes("काशी हिन्दू")) {
-        return false;
-      }
-    }
 
-    if (!search.trim()) return true;
-    const query = search.toLowerCase();
-    const nameMatch = p.display_name?.toLowerCase().includes(query);
-    const langMatch = (p.languages || []).some((l) => l.toLowerCase().includes(query));
-    const offeringMatch = (p.offering_names || []).some((o) => o.toLowerCase().includes(query));
-    return nameMatch || langMatch || offeringMatch;
-  });
+      if (!search.trim()) return true;
+      const query = search.toLowerCase();
+      const nameMatch = p.display_name?.toLowerCase().includes(query);
+      const langMatch = (p.languages || []).some((l) => l.toLowerCase().includes(query));
+      const offeringMatch = (p.offering_names || []).some((o) => o.toLowerCase().includes(query));
+      return nameMatch || langMatch || offeringMatch;
+    });
+
+    // Canonical distance-first sorting synchronized with Home and Migration 082
+    return sortPanditsCanonical(result, userCoords);
+  }, [pandits, selectedInstitution, search, userCoords]);
 
   const modes: { label: string; labelHi: string; value: ServiceMode | undefined }[] = [
     { label: "All Formats", labelHi: "सभी प्रारूप", value: undefined },
@@ -144,7 +140,8 @@ export const PanditDirectoryScreen: React.FC = () => {
         subtitle={screenSubtitle}
         showBackButton={true}
         onBackPress={() => navigation.goBack()}
-        locationBadge={isHi ? "वाराणसी" : "Varanasi"}
+        locationBadge={locationLabel}
+        onLocationPress={() => setLocationModalVisible(true)}
         includeSafeArea={false}
       />
       <ScrollView
@@ -287,6 +284,18 @@ export const PanditDirectoryScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
+
+      {/* Authoritative Customer Location Selector */}
+      <LocationSelectorModal
+        visible={locationModalVisible}
+        onClose={() => setLocationModalVisible(false)}
+        savedAddresses={savedAddresses}
+        currentAddress={currentAddress}
+        onSelectAddress={selectSavedAddress}
+        onRequestCurrentLocation={requestCurrentLocation}
+        onConfirmDetectedLocation={confirmAndSaveDetectedLocation}
+        onSaveManualAddress={saveManualAddress}
+      />
     </ScreenWrapper>
   );
 };

@@ -79,7 +79,7 @@ export const KundliOrderCard: React.FC<KundliOrderCardProps> = ({
         <View style={styles.detailsCol}>
           <View style={styles.metaRow}>
             <Text variant="caption" color={colors.textSecondary}>
-              {isPanditView ? "👤 Devotee: " : "🪔 Astrologer: "}
+              {isPanditView ? "Devotee: " : "Astrologer: "}
             </Text>
             <Text variant="body" style={styles.partnerName}>
               {partnerName}
@@ -88,7 +88,7 @@ export const KundliOrderCard: React.FC<KundliOrderCardProps> = ({
 
           <View style={styles.metaRow}>
             <Text variant="caption" color={colors.textSecondary}>
-              📅 Birth Date:{" "}
+              Birth Date:{" "}
             </Text>
             <Text variant="caption" color={colors.textPrimary}>
               {formatDate(order.date_of_birth)} at {order.time_of_birth}
@@ -97,7 +97,7 @@ export const KundliOrderCard: React.FC<KundliOrderCardProps> = ({
 
           <View style={styles.metaRow}>
             <Text variant="caption" color={colors.textSecondary}>
-              📍 Birth Place:{" "}
+              Birth Place:{" "}
             </Text>
             <Text variant="caption" color={colors.textPrimary} numberOfLines={1}>
               {order.place_of_birth}
@@ -108,9 +108,9 @@ export const KundliOrderCard: React.FC<KundliOrderCardProps> = ({
         <View style={styles.footerRow}>
           <View style={styles.docIndicator}>
             {hasDocument ? (
-              <Text style={styles.docReadyText}>📄 PDF Available</Text>
+              <Text style={styles.docReadyText}>PDF Available</Text>
             ) : (
-              <Text style={styles.docPendingText}>⏳ Preparation Pending</Text>
+              <Text style={styles.docPendingText}>Preparation Pending</Text>
             )}
           </View>
           <View style={styles.priceContainer}>

@@ -44,9 +44,8 @@ import {
 } from "../features/astrology/index.ts";
 import { ProfileScreen } from "../features/auth/index.ts";
 import { PanditApplicationWizardScreen, PanditApplicationStatusScreen } from "../features/pandit/index.ts";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTheme } from "../shared/theme/index.ts";
-import { Ionicons } from "../shared/components/icons/index.ts";
+import { TemplesScreen, TempleDetailScreen } from "../features/temple/index.ts";
+import { CustomerBottomTabBar } from "./CustomerBottomTabBar.tsx";
 import {
   CustomerStackParamList,
   CustomerTabParamList,
@@ -56,28 +55,11 @@ const Tab = createBottomTabNavigator<CustomerTabParamList>();
 const Stack = createNativeStackNavigator<CustomerStackParamList>();
 
 const CustomerTabNavigator: React.FC = () => {
-  const { colors, isDark } = useTheme();
-  const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(insets.bottom, 8);
-
   return (
     <Tab.Navigator
+      tabBar={(props) => <CustomerBottomTabBar {...props} />}
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.brandPrimary,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: {
-          backgroundColor: isDark ? colors.surfaceCard : colors.surfaceBase,
-          borderTopColor: colors.borderDefault,
-          borderTopWidth: 1,
-          height: 56 + bottomInset,
-          paddingBottom: bottomInset,
-          paddingTop: 6,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: "600",
-        },
       }}
     >
       <Tab.Screen
@@ -85,9 +67,6 @@ const CustomerTabNavigator: React.FC = () => {
         component={HomeScreen}
         options={{
           tabBarLabel: "Home",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "home" : "home-outline"} size={24} color={color} />
-          ),
         }}
       />
       <Tab.Screen
@@ -95,19 +74,6 @@ const CustomerTabNavigator: React.FC = () => {
         component={ExploreScreen}
         options={{
           tabBarLabel: "Pujas",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "flame" : "flame-outline"} size={24} color={color} />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="Bookings"
-        component={BookingsScreen}
-        options={{
-          tabBarLabel: "My Pujas",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "calendar" : "calendar-outline"} size={24} color={color} />
-          ),
         }}
       />
       <Tab.Screen
@@ -115,9 +81,13 @@ const CustomerTabNavigator: React.FC = () => {
         component={KundliScreen}
         options={{
           tabBarLabel: "Kundli",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "compass" : "compass-outline"} size={24} color={color} />
-          ),
+        }}
+      />
+      <Tab.Screen
+        name="Temples"
+        component={TemplesScreen}
+        options={{
+          tabBarLabel: "Temples",
         }}
       />
       <Tab.Screen
@@ -125,9 +95,6 @@ const CustomerTabNavigator: React.FC = () => {
         component={ProfileScreen}
         options={{
           tabBarLabel: "Account",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "person" : "person-outline"} size={24} color={color} />
-          ),
         }}
       />
     </Tab.Navigator>
@@ -142,6 +109,8 @@ export const CustomerNavigator: React.FC = () => {
       }}
     >
       <Stack.Screen name="CustomerTabs" component={CustomerTabNavigator} />
+      <Stack.Screen name="Bookings" component={BookingsScreen} />
+      <Stack.Screen name="TempleDetail" component={TempleDetailScreen} />
       <Stack.Screen name="Panchang" component={PanchangScreen} />
       <Stack.Screen name="PujaCategoryList" component={PujaCategoryListScreen} />
       <Stack.Screen name="PujaList" component={PujaListScreen} />

@@ -1,7 +1,8 @@
 // src/features/booking/services/bookingService.ts
 import { supabase } from "../../../infrastructure/supabase/client.ts";
-import { SamagriItem } from "../../discovery/types/discovery.ts";
+import { PujaService, SamagriItem } from "../../discovery/types/discovery.ts";
 import {
+  BookingAdvancePaymentOrder,
   BookingBalanceCalculation,
   BookingDetail,
   CancellationRefundPreview,
@@ -18,19 +19,201 @@ import {
 /**
  * Defensive mapping helper for nested pandit profile data from PostgREST.
  * Maps pandit_profiles.profiles (via user_id foreign key) to flat { id, display_name, avatar_url, phone }.
+ *
+ * RLS note: customers cannot read another user's pandit_profiles/profiles rows directly, so this
+ * embed normally resolves to null. `display_name` is therefore nullable here; the booking flow
+ * resolves the real identity through get_customer_booking_pandit_identities() below.
  */
-function mapPanditProfile(panditRaw: any) {
+function mapPanditProfile(panditRaw: any): BookingPanditIdentity | null {
   if (!panditRaw) return null;
   const profileRaw = Array.isArray(panditRaw.profiles)
     ? panditRaw.profiles[0]
     : panditRaw.profiles || panditRaw.profile;
 
+  const rawName = profileRaw?.display_name ?? panditRaw.display_name ?? null;
+  const displayName = typeof rawName === "string" && rawName.trim().length > 0 ? rawName.trim() : null;
+
   return {
     id: panditRaw.id,
-    display_name: profileRaw?.display_name || panditRaw.display_name || "Assigned Pandit",
+    display_name: displayName,
     avatar_url: profileRaw?.avatar_url || panditRaw.avatar_url || null,
     phone: profileRaw?.phone || panditRaw.phone || null,
   };
+}
+
+type BookingPanditIdentity = NonNullable<BookingDetail["pandit"]>;
+
+/**
+ * Parses an authoritative money amount returned by calculate_booking_balance().
+ *
+ * Returns null — never 0 — for anything that cannot be trusted (null, undefined,
+ * empty string, non-numeric string, NaN, Infinity, objects). Financial amounts are
+ * only ever read from the RPC, and an unreadable amount must stay unknown so the UI
+ * cannot present it as "nothing paid" or "nothing owed".
+ */
+export function parseFiniteAmount(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Whether the customer may still pay the advance of an existing booking.
+ *
+ * - not_applicable: the booking is not awaiting an advance payment.
+ * - missing: the booking awaits payment but no advance order could be read.
+ * - retryable: an open order exists and its deadline is still in the future.
+ * - expired: the deadline passed (or is missing / unreadable) or the order expired.
+ * - paid: the order was captured and the booking confirmation is settling.
+ * - failed: the order is in a failed state and cannot be paid again.
+ * - cancelled: the order is no longer payable (superseded or booking cancelled).
+ * - unknown: a status this client does not recognise; never rendered as success.
+ *
+ * Only `paid` proves money was received: payment_orders is flipped to paid in the same
+ * transaction that records the captured transaction. `failed`/`cancelled` prove nothing about
+ * a charge, and an unrecognised value must never be presented as a received payment.
+ *
+ * The client clock is only used to decide what to render. The create-razorpay-order Edge Function
+ * re-validates the deadline with server time before opening any checkout.
+ */
+export type AdvancePaymentRetryState =
+  | "not_applicable"
+  | "missing"
+  | "retryable"
+  | "expired"
+  | "paid"
+  | "failed"
+  | "cancelled"
+  | "unknown";
+
+export function resolveAdvancePaymentRetryState(
+  bookingStatus: string | null | undefined,
+  order: BookingAdvancePaymentOrder | null | undefined,
+  nowMs: number = Date.now()
+): AdvancePaymentRetryState {
+  if (bookingStatus !== "payment_pending") return "not_applicable";
+  if (!order) return "missing";
+
+  if (order.status === "paid") return "paid";
+  if (order.status === "failed") return "failed";
+  if (order.status === "cancelled") return "cancelled";
+  if (order.status === "expired") return "expired";
+
+  if (order.status !== "created" && order.status !== "pending") {
+    // Default deny: an unrecognised status is never reported as a successful payment.
+    return "unknown";
+  }
+
+  // A NULL deadline is not a pay-forever window: treat it as non-retryable.
+  if (!order.due_at) return "expired";
+  const dueAtMs = Date.parse(order.due_at);
+  if (!Number.isFinite(dueAtMs)) return "expired";
+  return dueAtMs > nowMs ? "retryable" : "expired";
+}
+
+/**
+ * Navigation parameters for retrying an advance payment. Both entry points (My Pujas and Booking
+ * Details) build the same payload from the stored order so the payable figure always comes from
+ * payment_orders.amount.
+ */
+export interface AdvancePaymentNavigationParams {
+  bookingId: string;
+  paymentOrderId: string;
+  bookingNumber: string;
+  advanceAmount: number;
+  pujaName: string;
+  panditName: string;
+  isFullPayment: boolean;
+  totalAmount: number;
+}
+
+export function buildAdvancePaymentNavigationParams(
+  booking: Pick<
+    BookingDetail,
+    "id" | "booking_number" | "balance_amount" | "total_amount" | "puja_service" | "pandit"
+  >,
+  order: BookingAdvancePaymentOrder
+): AdvancePaymentNavigationParams {
+  return {
+    bookingId: booking.id,
+    paymentOrderId: order.id,
+    bookingNumber: booking.booking_number,
+    advanceAmount: Number(order.amount),
+    pujaName: booking.puja_service?.name || "Vedic Ritual",
+    panditName: booking.pandit?.display_name || "Pandit Ji",
+    isFullPayment: Number(booking.balance_amount || 0) === 0,
+    totalAmount: Number(booking.total_amount || 0),
+  };
+}
+
+/**
+ * Resolve assigned Pandit identities for a batch of bookings the caller owns.
+ * Uses the narrow SECURITY DEFINER RPC so a single round trip covers a whole page.
+ * Any failure (missing RPC, RLS, network) degrades to an empty map: identity data must
+ * never block booking loading.
+ */
+async function fetchPanditIdentitiesByBookingId(
+  bookingIds: string[]
+): Promise<Map<string, BookingPanditIdentity>> {
+  const identities = new Map<string, BookingPanditIdentity>();
+  const uniqueIds = Array.from(
+    new Set(bookingIds.filter((id): id is string => typeof id === "string" && id.length > 0))
+  );
+  if (uniqueIds.length === 0) return identities;
+
+  try {
+    const { data, error } = await supabase.rpc("get_customer_booking_pandit_identities", {
+      p_booking_ids: uniqueIds,
+    });
+
+    if (error || !Array.isArray(data)) return identities;
+
+    for (const row of data as Array<{
+      booking_id?: string | null;
+      pandit_id?: string | null;
+      display_name?: string | null;
+      avatar_url?: string | null;
+    }>) {
+      const name = typeof row?.display_name === "string" ? row.display_name.trim() : "";
+      if (!row?.booking_id || name.length === 0) continue;
+      identities.set(row.booking_id, {
+        id: row.pandit_id || "",
+        display_name: name,
+        avatar_url: row.avatar_url || null,
+        phone: null,
+      });
+    }
+  } catch {
+    // Identity resolution is best-effort; booking data has already been loaded.
+  }
+
+  return identities;
+}
+
+/**
+ * Merge the embedded Pandit (if RLS allowed it) with the RPC-resolved identity.
+ * Only the Pandit object is replaced; every other booking field is preserved.
+ */
+function mergePanditIdentity(
+  row: any,
+  identities: Map<string, BookingPanditIdentity>
+): BookingPanditIdentity | null {
+  const embedded = mapPanditProfile(row?.pandit);
+  if (embedded?.display_name) return embedded;
+
+  const resolved = typeof row?.id === "string" ? identities.get(row.id) : undefined;
+  if (resolved) {
+    return { ...resolved, phone: embedded?.phone ?? null };
+  }
+
+  return embedded;
 }
 
 export const bookingService = {
@@ -102,8 +285,8 @@ export const bookingService = {
     city: string;
     state?: string;
     pincode?: string;
-    latitude: number;
-    longitude: number;
+    latitude?: number | null;
+    longitude?: number | null;
     is_default?: boolean;
   }): Promise<CustomerAddress> {
     const { data: { user } } = await supabase.auth.getUser();
@@ -121,8 +304,8 @@ export const bookingService = {
         city: address.city,
         state: address.state || null,
         pincode: address.pincode || null,
-        latitude: address.latitude,
-        longitude: address.longitude,
+        latitude: address.latitude != null ? address.latitude : null,
+        longitude: address.longitude != null ? address.longitude : null,
         is_default: address.is_default || false,
       })
       .select()
@@ -150,6 +333,97 @@ export const bookingService = {
     }
 
     return (data as Temple[]) || [];
+  },
+
+  /**
+   * Fetch a single temple by its ID.
+   */
+  async fetchTempleById(templeId: string): Promise<Temple | null> {
+    const { data, error } = await supabase
+      .from("temples")
+      .select("id, name, address, city, state, latitude, longitude, is_active")
+      .eq("id", templeId)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to load temple: ${error.message}`);
+    }
+
+    return (data as Temple) || null;
+  },
+
+  /**
+   * Fetch pujas available at a specific temple based on approved pandit affiliations and temple offerings.
+   */
+  async fetchPujasByTemple(templeId: string): Promise<PujaService[]> {
+    // 1. Fetch approved pandits affiliated with this temple
+    const { data: associations, error: assocErr } = await supabase
+      .from("pandit_temples")
+      .select("pandit_id")
+      .eq("temple_id", templeId)
+      .eq("status", "approved")
+      .eq("is_active", true);
+
+    if (assocErr) {
+      throw new Error(`Failed to load temple pandit associations: ${assocErr.message}`);
+    }
+
+    const panditIds = (associations || []).map((a) => a.pandit_id).filter(Boolean);
+    if (panditIds.length === 0) {
+      return [];
+    }
+
+    // 2. Fetch active offerings by these approved pandits where temple_price > 0 (or price > 0)
+    const { data: offerings, error: offErr } = await supabase
+      .from("pandit_puja_services")
+      .select("puja_service_id, temple_price, price")
+      .in("pandit_id", panditIds)
+      .eq("is_active", true);
+
+    if (offErr) {
+      throw new Error(`Failed to load temple offerings: ${offErr.message}`);
+    }
+
+    const eligiblePujaIds = Array.from(
+      new Set(
+        (offerings || [])
+          .filter(
+            (o) =>
+              (o.temple_price != null && Number(o.temple_price) > 0) ||
+              (o.price != null && Number(o.price) > 0)
+          )
+          .map((o) => o.puja_service_id)
+      )
+    );
+
+    if (eligiblePujaIds.length === 0) {
+      return [];
+    }
+
+    // 3. Fetch the actual puja services where 'temple' is in allowed_modes
+    const { data: pujas, error: pujaErr } = await supabase
+      .from("puja_services")
+      .select(`
+        id,
+        category_id,
+        name,
+        description,
+        default_duration_minutes,
+        allowed_modes,
+        is_active,
+        created_at,
+        category:puja_categories(id, name)
+      `)
+      .in("id", eligiblePujaIds)
+      .contains("allowed_modes", ["temple"])
+      .eq("is_active", true)
+      .order("name", { ascending: true });
+
+    if (pujaErr) {
+      throw new Error(`Failed to load temple puja services: ${pujaErr.message}`);
+    }
+
+    return (pujas as unknown as PujaService[]) || [];
   },
 
   /**
@@ -289,7 +563,9 @@ export const bookingService = {
 
     if (statusFilter && statusFilter !== "all") {
       if (statusFilter === "upcoming") {
-        query = query.in("status", ["confirmed", "upcoming", "in_progress"]);
+        // payment_pending belongs here: an unpaid booking is still an upcoming ritual, and this is
+        // the tab where the customer looks for it when the checkout was dismissed.
+        query = query.in("status", ["confirmed", "upcoming", "in_progress", "payment_pending"]);
       } else if (statusFilter === "completed") {
         query = query.eq("status", "completed");
       } else if (statusFilter === "cancelled") {
@@ -309,15 +585,72 @@ export const bookingService = {
       throw new Error(`Failed to load booking history: ${error.message}`);
     }
 
-    const mappedBookings = ((data as any[]) || []).map((row) => ({
+    const rows = (data as any[]) || [];
+    const unresolvedIds = rows
+      .filter((row) => typeof row?.id === "string" && !mapPanditProfile(row?.pandit)?.display_name)
+      .map((row) => row.id as string);
+    const identities = await fetchPanditIdentitiesByBookingId(unresolvedIds);
+
+    const mappedBookings = rows.map((row) => ({
       ...row,
-      pandit: mapPanditProfile(row.pandit),
+      pandit: mergePanditIdentity(row, identities),
     }));
 
     return {
       bookings: mappedBookings as unknown as BookingDetail[],
       totalCount: count || 0,
     };
+  },
+
+  /**
+   * Batched read of the customer's advance payment orders.
+   *
+   * One query covers a whole page of bookings (no N+1) and returns at most one order per booking:
+   * the latest `booking_advance` row, whatever its status, so callers can tell "retryable" apart
+   * from "expired" and "already paid". Customer SELECT on payment_orders is already granted by
+   * RLS; nothing is written here.
+   */
+  async fetchAdvancePaymentOrders(
+    bookingIds: string[]
+  ): Promise<Map<string, BookingAdvancePaymentOrder>> {
+    const orders = new Map<string, BookingAdvancePaymentOrder>();
+    const uniqueIds = Array.from(
+      new Set((bookingIds || []).filter((id): id is string => typeof id === "string" && id.length > 0))
+    );
+    if (uniqueIds.length === 0) return orders;
+
+    const { data, error } = await supabase
+      .from("payment_orders")
+      .select(
+        "id, booking_id, purpose, amount, currency, status, provider_order_id, due_at, created_at"
+      )
+      .in("booking_id", uniqueIds)
+      .eq("purpose", "booking_advance")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      throw new Error(`Failed to load advance payment orders: ${error.message}`);
+    }
+
+    for (const row of (data as any[]) || []) {
+      const bookingId = row?.booking_id;
+      if (typeof bookingId !== "string" || !uniqueIds.includes(bookingId)) continue;
+      // Rows arrive newest-first: the first row per booking is the latest order.
+      if (orders.has(bookingId)) continue;
+
+      orders.set(bookingId, {
+        id: row.id,
+        booking_id: bookingId,
+        purpose: row.purpose,
+        amount: Number(row.amount ?? 0),
+        currency: row.currency || "INR",
+        status: row.status,
+        provider_order_id: row.provider_order_id ?? null,
+        due_at: row.due_at ?? null,
+      });
+    }
+
+    return orders;
   },
 
   /**
@@ -395,21 +728,37 @@ export const bookingService = {
       throw new Error(`Failed to calculate booking balance: ${balanceErr.message}`);
     }
 
-    const outstandingBalance = balanceData
-      ? Number(balanceData.outstanding_balance ?? 0)
-      : 0;
-    const totalPaid = balanceData ? Number(balanceData.total_paid ?? 0) : 0;
-    const netPaid = balanceData ? Number(balanceData.net_paid ?? 0) : 0;
-    const totalRefunded = balanceData ? Number(balanceData.total_refunded ?? 0) : 0;
+    // A missing or malformed RPC payload is not the same as a zero balance. Every
+    // amount is validated as a finite number and left null when it cannot be
+    // trusted, so the UI can show "not verified" instead of inventing a ₹0.00
+    // figure from the static advance_amount / balance_amount allocation columns.
+    const outstandingBalance = parseFiniteAmount(balanceData?.outstanding_balance);
+    const balanceVerified = outstandingBalance !== null;
+    const balanceFields = {
+      outstanding_balance: outstandingBalance,
+      total_paid: balanceVerified ? parseFiniteAmount(balanceData?.total_paid) : null,
+      net_paid: balanceVerified ? parseFiniteAmount(balanceData?.net_paid) : null,
+      total_refunded: balanceVerified ? parseFiniteAmount(balanceData?.total_refunded) : null,
+      balance_verified: balanceVerified,
+      balance_error: balanceVerified
+        ? null
+        : balanceData
+        ? "The booking balance service returned an unreadable balance amount."
+        : "The booking balance service did not return a balance.",
+    };
+
+    let panditIdentity = mapPanditProfile((booking as any)?.pandit);
+    if (!panditIdentity?.display_name) {
+      const bookingKeyId = typeof (booking as any)?.id === "string" ? (booking as any).id : bookingId;
+      const identities = await fetchPanditIdentitiesByBookingId([bookingKeyId]);
+      panditIdentity = mergePanditIdentity({ id: bookingKeyId, pandit: (booking as any)?.pandit }, identities);
+    }
 
     return {
       ...(booking as unknown as BookingDetail),
-      pandit: mapPanditProfile((booking as any)?.pandit),
+      pandit: panditIdentity,
       line_items: (lineItems as any[]) || [],
-      outstanding_balance: outstandingBalance,
-      total_paid: totalPaid,
-      net_paid: netPaid,
-      total_refunded: totalRefunded,
+      ...balanceFields,
     };
   },
 
@@ -545,6 +894,139 @@ export const bookingService = {
     }
 
     return data as unknown as RescheduleResult;
+  },
+
+  /**
+   * Fetches the nearest eligible upcoming Online Puja (service_mode = 'remote')
+   * for the authenticated customer, ordered strictly by scheduled_start_at ASC.
+   * Respects backend joining window: scheduled_end_at >= now - 30 minutes.
+   *
+   * Guarantees:
+   * 1. Only customer's own bookings (customer_id = user.id)
+   * 2. Strictly service_mode = 'remote' (never Home or Temple Pujas)
+   * 3. Valid upcoming statuses: confirmed, upcoming, in_progress
+   * 4. Excludes cancelled and completed bookings
+   * 5. Nearest scheduled booking (scheduled_start_at ASC), not newest created
+   * 6. Accurate additionalCount via exact count
+   * 7. Pandit display name resolved safely via RLS-compliant helper
+   * 8. Authoritative balance check via calculateBookingBalance
+   */
+  async fetchNearestUpcomingOnlinePuja(): Promise<{
+    booking: BookingDetail | null;
+    additionalCount: number;
+  }> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { booking: null, additionalCount: 0 };
+
+    const windowCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+
+    const { data, count, error } = await supabase
+      .from("bookings")
+      .select(
+        `
+        id,
+        booking_number,
+        customer_id,
+        pandit_id,
+        puja_service_id,
+        service_mode,
+        status,
+        scheduled_start_at,
+        scheduled_end_at,
+        price_snapshot,
+        currency,
+        advance_percent,
+        advance_amount,
+        balance_amount,
+        total_amount,
+        reschedule_count,
+        confirmed_at,
+        completed_at,
+        cancelled_at,
+        created_at,
+        updated_at,
+        puja_service:puja_services(
+          id,
+          name,
+          description,
+          default_duration_minutes
+        ),
+        pandit:pandit_profiles(
+          id,
+          profiles:user_id(
+            display_name,
+            avatar_url,
+            phone
+          )
+        ),
+        live_session:live_sessions(
+          id,
+          status,
+          actual_started_at,
+          actual_ended_at
+        )
+      `,
+        { count: "exact" }
+      )
+      .eq("customer_id", user.id)
+      .eq("service_mode", "remote")
+      .in("status", ["confirmed", "upcoming", "in_progress"])
+      .gte("scheduled_end_at", windowCutoff)
+      .order("scheduled_start_at", { ascending: true })
+      .limit(1);
+
+    if (error) {
+      return { booking: null, additionalCount: 0 };
+    }
+
+    const rows = (data as any[]) || [];
+    if (rows.length === 0) {
+      return { booking: null, additionalCount: 0 };
+    }
+
+    const row = rows[0];
+    let mappedPandit = mapPanditProfile(row.pandit);
+
+    // If pandit display name was not resolved through embed due to RLS, resolve via RPC
+    if (!mappedPandit?.display_name && row.id) {
+      const identities = await fetchPanditIdentitiesByBookingId([row.id]);
+      const resolved = identities.get(row.id);
+      if (resolved) {
+        mappedPandit = resolved;
+      }
+    }
+
+    const liveSessionRaw = Array.isArray(row.live_session)
+      ? row.live_session[0] ?? null
+      : row.live_session ?? null;
+
+    const bookingDetail: BookingDetail = {
+      ...row,
+      pandit: mappedPandit,
+      live_session: liveSessionRaw,
+    };
+
+    // If booking has an advance/balance split, verify authoritative balance
+    if (Number(row.balance_amount) > 0) {
+      try {
+        const bal = await this.calculateBookingBalance(row.id);
+        bookingDetail.outstanding_balance = bal.outstanding_balance;
+        bookingDetail.total_paid = bal.total_paid;
+        bookingDetail.net_paid = bal.net_paid;
+        bookingDetail.balance_verified = true;
+      } catch {
+        bookingDetail.outstanding_balance = Number(row.balance_amount);
+        bookingDetail.balance_verified = false;
+      }
+    } else {
+      bookingDetail.outstanding_balance = 0;
+      bookingDetail.balance_verified = true;
+    }
+
+    const totalCount = count || 1;
+    const additionalCount = Math.max(0, totalCount - 1);
+
+    return { booking: bookingDetail, additionalCount };
   },
 };
 

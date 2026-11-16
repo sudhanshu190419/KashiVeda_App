@@ -12,6 +12,12 @@ import {
   LiveKitVideoGrants,
   timingSafeEqual,
 } from "../_shared/crypto.ts";
+import {
+  createLiveKitRoom,
+  deleteLiveKitRoom,
+  listLiveKitRooms,
+  LiveKitRoomInfo,
+} from "../_shared/livekit.ts";
 import { logger } from "../_shared/logger.ts";
 
 const UUID_REGEX =
@@ -24,6 +30,10 @@ export interface LiveSessionTokenDependencies {
   userClient?: any;
   getEnvFn?: (key: string) => string | undefined;
   tokenGeneratorFn?: (params: LiveKitTokenParams) => Promise<string>;
+  createRoomFn?: typeof createLiveKitRoom;
+  listRoomsFn?: typeof listLiveKitRooms;
+  deleteRoomFn?: typeof deleteLiveKitRoom;
+  fetchFn?: typeof fetch;
   now?: () => Date;
 }
 
@@ -121,7 +131,7 @@ export async function handleLiveSessionToken(
     return jsonResponse({ error: "Invalid JSON request body" }, 400);
   }
 
-  const bookingId = body?.booking_id;
+  const bookingId = body?.booking_id || body?.bookingId;
   if (!bookingId || typeof bookingId !== "string" || !bookingId.trim()) {
     return jsonResponse({ error: "Missing required booking_id parameter" }, 400);
   }
@@ -515,7 +525,7 @@ export async function handleLiveSessionToken(
     );
   }
 
-  if (now.getTime() > windowEndMs) {
+  if (now.getTime() >= windowEndMs) {
     return jsonResponse(
       {
         error: "Session window has expired. Joining is permitted up to 30 minutes after scheduled end time.",
@@ -526,14 +536,18 @@ export async function handleLiveSessionToken(
 
   const roomName = `room_${booking.id}`;
 
-  // 10. Live Session Record Maintenance (public.live_sessions)
+  const createRoom = deps.createRoomFn ?? createLiveKitRoom;
+  const listRooms = deps.listRoomsFn ?? listLiveKitRooms;
+  const deleteRoom = deps.deleteRoomFn ?? deleteLiveKitRoom;
+
+  // 10. Check Live Session Lifecycle & Prevent Reopening Concluded Sessions
+  let existingLiveSession: any = null;
   try {
-    const { data: existingLiveSession, error: liveSessionQueryErr } =
-      await adminClient
-        .from("live_sessions")
-        .select("id, status")
-        .eq("booking_id", booking.id)
-        .maybeSingle();
+    const { data: lsData, error: liveSessionQueryErr } = await adminClient
+      .from("live_sessions")
+      .select("id, status, cleanup_status, room_name, room_empty_timeout, room_departure_timeout")
+      .eq("booking_id", booking.id)
+      .maybeSingle();
 
     if (liveSessionQueryErr) {
       logger.warn("Could not query live_sessions table", {
@@ -541,44 +555,227 @@ export async function handleLiveSessionToken(
         bookingId: booking.id,
         error: liveSessionQueryErr.message,
       });
-    } else if (!existingLiveSession) {
-      // Insert initial scheduled live session row without overwriting settlement data
-      const { error: insertErr } = await adminClient
-        .from("live_sessions")
-        .insert({
-          booking_id: booking.id,
-          status: "scheduled",
-          scheduled_start_at: booking.scheduled_start_at,
-          metadata: {
-            room_name: roomName,
-            created_via: "live-session-token",
-          },
-        });
-
-      if (insertErr && insertErr.code !== "23505") {
-        logger.warn("Could not insert initial live_sessions row", {
-          functionName: "live-session-token",
-          bookingId: booking.id,
-          error: insertErr.message,
-        });
-      }
+    } else {
+      existingLiveSession = lsData;
     }
   } catch (liveSessionErr: any) {
-    logger.warn("Non-fatal exception while managing live_sessions record", {
+    logger.warn("Non-fatal exception querying live_sessions record", {
       functionName: "live-session-token",
       bookingId: booking.id,
       error: liveSessionErr?.message,
     });
   }
 
-  // 11. Calculate Token TTL
+  if (existingLiveSession) {
+    if (
+      existingLiveSession.status === "ended" ||
+      existingLiveSession.status === "cancelled" ||
+      existingLiveSession.cleanup_status === "completed"
+    ) {
+      return jsonResponse(
+        { error: "This live session has already concluded and cannot be reopened." },
+        400
+      );
+    }
+    if (existingLiveSession.cleanup_status === "in_progress") {
+      return jsonResponse(
+        { error: "This live session is currently terminating and cannot be joined." },
+        400
+      );
+    }
+  }
+
+  // 11. Calculate Explicit Room Timeouts
+  // empty_timeout & departure_timeout: remaining seconds until cutoff + 300 seconds buffer
+  const remainingSeconds = Math.max(
+    60,
+    Math.ceil((windowEndMs - now.getTime()) / 1000)
+  );
+  const timeoutSeconds = remainingSeconds + 300;
+  const maxParticipants = 10;
+
+  // 12. Explicit LiveKit Room Creation / Verification on Authorized Join
+  const createResult = await createRoom(
+    serverUrl,
+    apiKey,
+    apiSecret,
+    {
+      name: roomName,
+      emptyTimeout: timeoutSeconds,
+      departureTimeout: timeoutSeconds,
+      maxParticipants,
+    },
+    deps.fetchFn
+  );
+
+  if (!createResult.success) {
+    if (createResult.alreadyExists) {
+      // Room already exists (created concurrently or by the other authorized participant)
+      const listResult = await listRooms(
+        serverUrl,
+        apiKey,
+        apiSecret,
+        { names: [roomName] },
+        deps.fetchFn
+      );
+
+      const existingRoom: LiveKitRoomInfo | undefined = listResult.rooms?.find(
+        (r) => r.name === roomName
+      );
+
+      if (!existingRoom) {
+        logger.error("Room was reported as already existing but not found in ListRooms", {
+          functionName: "live-session-token",
+          roomName,
+          bookingId: booking.id,
+        });
+        return jsonResponse(
+          { error: "Failed to verify existing LiveKit room configuration." },
+          500
+        );
+      }
+
+      // Verify that existing room has suitable timeout settings
+      if (
+        (existingRoom.empty_timeout !== undefined && existingRoom.empty_timeout < remainingSeconds) ||
+        (existingRoom.departure_timeout !== undefined && existingRoom.departure_timeout < remainingSeconds)
+      ) {
+        logger.warn("Existing room has insufficient timeout settings for session window", {
+          functionName: "live-session-token",
+          roomName,
+          bookingId: booking.id,
+          roomEmptyTimeout: existingRoom.empty_timeout,
+          roomDepartureTimeout: existingRoom.departure_timeout,
+          remainingSeconds,
+        });
+        return jsonResponse(
+          { error: "Existing room has expired or insufficient timeout settings." },
+          500
+        );
+      }
+    } else {
+      logger.error("Failed to create LiveKit room via RoomService API", {
+        functionName: "live-session-token",
+        roomName,
+        bookingId: booking.id,
+        error: createResult.error,
+        status: createResult.status !== undefined ? String(createResult.status) : undefined,
+      });
+      return jsonResponse(
+        { error: "Failed to configure LiveKit room on server." },
+        500
+      );
+    }
+  }
+
+  // 13. Post-API Call Race Verification: Recheck cutoff and booking cancellation
+  const postApiNow = getNow();
+  if (postApiNow.getTime() >= windowEndMs) {
+    logger.warn("Session cutoff reached during room creation API call. Deleting room.", {
+      functionName: "live-session-token",
+      roomName,
+      bookingId: booking.id,
+    });
+    try {
+      await deleteRoom(serverUrl, apiKey, apiSecret, { room: roomName }, deps.fetchFn);
+    } catch (delErr: any) {
+      logger.warn("Non-fatal error cleaning up room after cutoff race", {
+        functionName: "live-session-token",
+        error: delErr?.message,
+      });
+    }
+    return jsonResponse(
+      { error: "Session window has expired. Joining is permitted up to 30 minutes after scheduled end time." },
+      400
+    );
+  }
+
+  // Re-query booking to make sure it was not cancelled concurrently
+  try {
+    const { data: refreshedBooking } = await adminClient
+      .from("bookings")
+      .select("status")
+      .eq("id", booking.id)
+      .maybeSingle();
+
+    if (
+      refreshedBooking &&
+      (refreshedBooking.status === "cancelled" || refreshedBooking.status === "completed")
+    ) {
+      logger.warn("Booking cancelled or completed concurrently during join request. Deleting room.", {
+        functionName: "live-session-token",
+        roomName,
+        bookingId: booking.id,
+        status: refreshedBooking.status,
+      });
+      try {
+        await deleteRoom(serverUrl, apiKey, apiSecret, { room: roomName }, deps.fetchFn);
+      } catch (delErr: any) {
+        logger.warn("Non-fatal error cleaning up room after cancellation race", {
+          functionName: "live-session-token",
+          error: delErr?.message,
+        });
+      }
+      return jsonResponse(
+        { error: `Booking is no longer eligible for live session (status: ${refreshedBooking.status}).` },
+        400
+      );
+    }
+  } catch (refreshErr: any) {
+    logger.warn("Non-fatal error re-checking booking status", {
+      functionName: "live-session-token",
+      error: refreshErr?.message,
+    });
+  }
+
+  // 14. Record Room Creation & Token Issuance in public.live_sessions
+  const nowIso = postApiNow.toISOString();
+  const tokenCol = role === "customer" ? "customer_token_issued_at" : "pandit_token_issued_at";
+
+  try {
+    const upsertPayload: Record<string, any> = {
+      booking_id: booking.id,
+      status: "live",
+      scheduled_start_at: booking.scheduled_start_at,
+      actual_started_at: existingLiveSession?.actual_started_at || nowIso,
+      room_name: roomName,
+      room_empty_timeout: timeoutSeconds,
+      room_departure_timeout: timeoutSeconds,
+      cleanup_status: "pending",
+      [tokenCol]: nowIso,
+      metadata: {
+        ...(existingLiveSession?.metadata || {}),
+        room_name: roomName,
+        created_via: "live-session-token",
+        empty_timeout: timeoutSeconds,
+        departure_timeout: timeoutSeconds,
+        max_participants: maxParticipants,
+        last_token_role: role,
+        last_token_issued_at: nowIso,
+      },
+    };
+
+    if (!existingLiveSession?.room_created_at) {
+      upsertPayload.room_created_at = nowIso;
+    }
+
+    await adminClient.from("live_sessions").upsert(upsertPayload, { onConflict: "booking_id" });
+  } catch (lsSaveErr: any) {
+    logger.warn("Non-fatal exception updating live_sessions record", {
+      functionName: "live-session-token",
+      bookingId: booking.id,
+      error: lsSaveErr?.message,
+    });
+  }
+
+  // 15. Calculate Token TTL
   // Effective expiration timestamp is min(scheduled_end_at + 30m, now + 4h)
   const maxAllowedExpiryMs = now.getTime() + MAX_TTL_SECONDS * 1000;
   const effectiveExpiryMs = Math.min(windowEndMs, maxAllowedExpiryMs);
   const remainingMs = effectiveExpiryMs - now.getTime();
   const ttlSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
 
-  // 12. Mint LiveKit Access Token
+  // 16. Mint LiveKit Access Token
   const nowEpochSeconds = Math.floor(now.getTime() / 1000);
   const nbfEpochSeconds = nowEpochSeconds - 5;
   const expEpochSeconds = nowEpochSeconds + ttlSeconds;
@@ -658,7 +855,7 @@ export async function handleLiveSessionToken(
     tokenGenerationSuccess: true,
   });
 
-  // 13. Return clean, non-sensitive response
+  // 17. Return clean, non-sensitive response
   return jsonResponse(
     {
       success: true,
@@ -667,6 +864,8 @@ export async function handleLiveSessionToken(
       room_name: roomName,
       participant_identity: participantIdentity,
       diagnostic_request_id: diagnosticRequestId,
+      scheduled_end_at: booking.scheduled_end_at,
+      cutoff_at: new Date(windowEndMs).toISOString(),
     },
     200
   );

@@ -1,7 +1,8 @@
 // src/features/kundli/screens/KundliWizardScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import {
   Alert,
+  Pressable,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
@@ -20,6 +21,9 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  DatePickerModal,
+  TimePickerModal,
+  Ionicons,
 } from "../../../shared/components/index.ts";
 import { useTheme, getDevanagariLineHeight } from "../../../shared/theme/index.ts";
 import { useLanguage } from "../../../shared/i18n/index.ts";
@@ -28,6 +32,12 @@ import { formatCurrency } from "../../../shared/utils/formatters.ts";
 import { useKundliPandits } from "../hooks/useKundliPandits.ts";
 import { kundliService } from "../services/kundliService.ts";
 import { KundliPandit } from "../types/kundli.types.ts";
+
+import {
+  formatDisplayDate,
+  formatDisplayTime,
+} from "../utils/kundliFormatters.ts";
+export { formatDisplayDate, formatDisplayTime };
 
 type WizardRouteProp = RouteProp<CustomerStackParamList, "KundliWizard">;
 type WizardNavProp = NativeStackNavigationProp<CustomerStackParamList, "KundliWizard">;
@@ -48,8 +58,19 @@ export const KundliWizardScreen: React.FC = () => {
   const [placeOfBirth, setPlaceOfBirth] = useState<string>("");
   const [additionalNotes, setAdditionalNotes] = useState<string>("");
 
+  const [isDatePickerVisible, setIsDatePickerVisible] = useState<boolean>(false);
+  const [isTimePickerVisible, setIsTimePickerVisible] = useState<boolean>(false);
+
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const todayStr = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }, []);
 
   // Auto-select pandit from route params or first available
   useEffect(() => {
@@ -85,6 +106,11 @@ export const KundliWizardScreen: React.FC = () => {
       setFormError("Time of Birth is required (HH:MM or HH:MM:SS).");
       return false;
     }
+    const tobRegex = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+    if (!tobRegex.test(timeOfBirth.trim())) {
+      setFormError("Time of Birth must be in valid format (HH:MM:SS or HH:MM).");
+      return false;
+    }
     if (!placeOfBirth.trim()) {
       setFormError("Place of Birth is required.");
       return false;
@@ -102,10 +128,13 @@ export const KundliWizardScreen: React.FC = () => {
       setSubmitting(true);
       setFormError(null);
 
+      const finalTime =
+        timeOfBirth.trim().length === 5 ? `${timeOfBirth.trim()}:00` : timeOfBirth.trim();
+
       const result = await kundliService.createKundliOrder({
         pandit_id: selectedPandit.id,
         date_of_birth: dateOfBirth.trim(),
-        time_of_birth: timeOfBirth.trim(),
+        time_of_birth: finalTime,
         place_of_birth: placeOfBirth.trim(),
         additional_notes: additionalNotes.trim() || undefined,
       });
@@ -271,7 +300,7 @@ export const KundliWizardScreen: React.FC = () => {
             ]}
           >
             <VText variant="caption" weight="600" color="brandPrimary">
-              ✨ {selectedPandit.display_name} • {selectedPandit.experience_years || 5}+ yrs exp •{" "}
+              {selectedPandit.display_name} • {selectedPandit.experience_years || 5}+ yrs exp •{" "}
               {selectedPandit.kundli_turnaround_days || 3} days delivery
             </VText>
           </View>
@@ -300,21 +329,63 @@ export const KundliWizardScreen: React.FC = () => {
           Accurate birth time and coordinates are crucial for precise Vedic planetary calculations
         </VText>
 
-        <VInput
-          label="Date of Birth *"
-          placeholder="YYYY-MM-DD (e.g. 1995-08-15)"
-          value={dateOfBirth}
-          onChangeText={setDateOfBirth}
-          autoCapitalize="none"
-        />
+        {/* Native Date of Birth Picker Field */}
+        <Pressable
+          onPress={() => setIsDatePickerVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={isHi ? "जन्म तिथि चुनें" : "Select date of birth"}
+          testID="kundli-dob-trigger"
+        >
+          <View pointerEvents="none">
+            <VInput
+              label={isHi ? "जन्म तिथि *" : "Date of Birth *"}
+              placeholder={
+                isHi
+                  ? "जन्म तिथि चुनें (उदा. 15 अगस्त 1995)"
+                  : "Select Date of Birth (e.g. 15 August 1995)"
+              }
+              value={formatDisplayDate(dateOfBirth, isHi)}
+              onChangeText={setDateOfBirth}
+              editable={false}
+              trailingIcon={
+                <Ionicons
+                  name="calendar-outline"
+                  size={20}
+                  color={colors.brandPrimary}
+                />
+              }
+            />
+          </View>
+        </Pressable>
 
-        <VInput
-          label="Time of Birth *"
-          placeholder="HH:MM:SS or HH:MM (e.g. 14:30:00)"
-          value={timeOfBirth}
-          onChangeText={setTimeOfBirth}
-          autoCapitalize="none"
-        />
+        {/* Native Time of Birth Picker Field */}
+        <Pressable
+          onPress={() => setIsTimePickerVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={isHi ? "जन्म समय चुनें" : "Select time of birth"}
+          testID="kundli-tob-trigger"
+        >
+          <View pointerEvents="none">
+            <VInput
+              label={isHi ? "जन्म समय *" : "Time of Birth *"}
+              placeholder={
+                isHi
+                  ? "जन्म समय चुनें (उदा. 02:30 PM)"
+                  : "Select Time of Birth (e.g. 02:30 PM)"
+              }
+              value={formatDisplayTime(timeOfBirth)}
+              onChangeText={setTimeOfBirth}
+              editable={false}
+              trailingIcon={
+                <Ionicons
+                  name="time-outline"
+                  size={20}
+                  color={colors.brandPrimary}
+                />
+              }
+            />
+          </View>
+        </Pressable>
 
         <VInput
           label="Place of Birth *"
@@ -426,6 +497,38 @@ export const KundliWizardScreen: React.FC = () => {
         onPress={handleCreateOrder}
         disabled={submitting}
         style={{ minHeight: 48 }}
+      />
+
+      {/* Native Date Picker Modal */}
+      <DatePickerModal
+        isVisible={isDatePickerVisible}
+        selectedDate={dateOfBirth}
+        onSelectDate={(newDate) => {
+          setDateOfBirth(newDate);
+          setIsDatePickerVisible(false);
+        }}
+        onClose={() => setIsDatePickerVisible(false)}
+        minDate="1920-01-01"
+        maxDate={todayStr}
+        initialViewDate={dateOfBirth || "1995-01-01"}
+        title={isHi ? "जन्म तिथि चुनें" : "Select Date of Birth"}
+        subtitle={isHi ? "वैदिक जन्म कुण्डली गणना" : "Vedic birth horoscope calculation"}
+        hideLegend={true}
+        testID="kundli-dob-modal"
+      />
+
+      {/* Native Time Picker Modal */}
+      <TimePickerModal
+        isVisible={isTimePickerVisible}
+        selectedTime={timeOfBirth ? timeOfBirth.slice(0, 5) : "12:00"}
+        onSelectTime={(newTime) => {
+          const formatted = newTime.length === 5 ? `${newTime}:00` : newTime;
+          setTimeOfBirth(formatted);
+          setIsTimePickerVisible(false);
+        }}
+        onClose={() => setIsTimePickerVisible(false)}
+        title={isHi ? "जन्म समय चुनें" : "Select Time of Birth"}
+        testID="kundli-tob-modal"
       />
     </ScreenWrapper>
   );

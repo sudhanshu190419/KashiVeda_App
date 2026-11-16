@@ -288,8 +288,8 @@ describe("Pandit Review and Rating System Test Suite", () => {
 
       const json = JSON.stringify(tree.toJSON());
       expect(json).toContain("★★★★★");
-      expect(json).toContain("Verified Ritual");
-      expect(json).toContain("🪔 Home");
+      expect(json).toContain("Verified Puja");
+      expect(json).toContain("Home");
       expect(json).toContain("Rudrabhishek");
       expect(json).toContain("Divine chanting and peaceful atmosphere.");
     });
@@ -312,7 +312,7 @@ describe("Pandit Review and Rating System Test Suite", () => {
 
       const json = JSON.stringify(tree.toJSON());
       expect(json).toContain("★★★★☆");
-      expect(json).toContain("🌐 Online");
+      expect(json).toContain("Online");
       expect(json).toContain("Verified Devotee Rating");
     });
   });

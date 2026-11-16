@@ -2,7 +2,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, jsonResponse } from "../_shared/response.ts";
 import { getEnv, getSupabaseAdminClient } from "../_shared/supabase.ts";
-import { verifyRazorpayWebhookSignature } from "../_shared/crypto.ts";
+import { verifyRazorpayWebhookSignature, computeSha256Hex } from "../_shared/crypto.ts";
 import { logger } from "../_shared/logger.ts";
 
 const UUID_REGEX =
@@ -150,6 +150,58 @@ export async function handleRazorpayWebhook(
         return jsonResponse({ error: "Internal configuration error" }, 500);
       }
 
+      // Durable Queue A event staging via stage_payment_webhook_event RPC
+      const eventIdHeader =
+        req.headers.get("x-razorpay-event-id") ||
+        req.headers.get("X-Razorpay-Event-Id");
+      const providerEventId = eventIdHeader || `sha256_${await computeSha256Hex(rawBody)}`;
+      const eventIdSource = eventIdHeader ? "header_event_id" : "body_sha256";
+
+      const { data: stageData, error: stageErr } = await adminClient.rpc(
+        "stage_payment_webhook_event",
+        {
+          p_provider: "razorpay",
+          p_provider_event_id: providerEventId,
+          p_event_id_source: eventIdSource,
+          p_event_type: event,
+          p_provider_order_id: razorpayOrderId,
+          p_provider_payment_id: providerPaymentId,
+          p_amount_paise: capturedAmountPaise,
+          p_currency: paymentEntity?.currency || "INR",
+          p_raw_payload: payload,
+        }
+      );
+
+      if (stageErr) {
+        logger.error("Failed to stage payment webhook event into Queue A", {
+          functionName: "razorpay-webhook",
+          error: stageErr.message,
+          providerEventId,
+        });
+        return jsonResponse({ error: "Failed to stage webhook event" }, 500);
+      }
+
+      const stageRow = Array.isArray(stageData) ? stageData[0] : stageData;
+      if (stageRow?.is_duplicate === true) {
+        logger.info("Duplicate webhook event delivery safely acknowledged", {
+          functionName: "razorpay-webhook",
+          providerEventId,
+          status: stageRow.current_status,
+        });
+        return jsonResponse(
+          { success: true, status: stageRow.current_status || "already_staged", duplicate: true },
+          200
+        );
+      }
+
+      if (stageRow?.current_status === "dead_letter") {
+        logger.warn("Webhook event staged into dead letter due to invalid financial payload", {
+          functionName: "razorpay-webhook",
+          providerEventId,
+        });
+        return jsonResponse({ error: "Invalid payment payload staged to dead letter" }, 400);
+      }
+
       // Look up local payment order by provider_order_id
       const { data: order, error: orderLookupErr } = await adminClient
         .from("payment_orders")
@@ -236,6 +288,29 @@ export async function handleRazorpayWebhook(
           { error: "Failed to confirm payment in database" },
           500
         );
+      }
+
+      // Mark the staged Queue A event completed if stageRow has event_id
+      if (stageRow?.event_id && typeof adminClient.from === "function") {
+        try {
+          const tableRef = adminClient.from("payment_webhook_events");
+          if (tableRef && typeof tableRef.update === "function") {
+            await tableRef
+              .update({
+                status: "processed",
+                processed_at: new Date().toISOString(),
+                next_retry_at: null,
+                lease_token: null,
+                lease_expires_at: null,
+              })
+              .eq("id", stageRow.event_id);
+          }
+        } catch (updateErr: any) {
+          logger.warn("Non-fatal: could not update staged event status to processed", {
+            functionName: "razorpay-webhook",
+            error: updateErr?.message,
+          });
+        }
       }
 
       if (

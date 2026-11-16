@@ -29,6 +29,12 @@ jest.mock("@react-navigation/native", () => ({
       panditName: "Acharya Shastri",
     },
   }),
+  useFocusEffect: (cb: any) => {
+    const ReactModule = require("react");
+    ReactModule.useEffect(() => {
+      return cb();
+    }, [cb]);
+  },
 }));
 
 jest.mock("@react-navigation/native-stack", () => ({

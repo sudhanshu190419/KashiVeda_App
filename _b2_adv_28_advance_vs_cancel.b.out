@@ -1,0 +1,4 @@
+BEGIN
+SET
+ERROR:  Authentication required to cancel a booking.
+CONTEXT:  PL/pgSQL function cancel_booking_and_calculate_refund(uuid,text) line 24 at RAISE

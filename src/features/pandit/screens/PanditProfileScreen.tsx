@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { Alert, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { Button, Card, Header, Input, ScreenContainer, Text } from "../../../shared/components/ui/index.ts";
+import { VAvatar } from "../../../shared/components/foundations/VAvatar.tsx";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { colors, radius, spacing } from "../../../shared/theme/index.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
@@ -131,11 +132,16 @@ export const PanditProfileScreen: React.FC = () => {
       {/* Main Profile Identity Card */}
       <Card variant="elevated" style={styles.profileCard}>
         <View style={styles.profileHeader}>
-          <View style={styles.avatarLarge}>
-            <Text variant="h1" color={colors.primary}>
-              {profile?.display_name?.charAt(0) || "A"}
-            </Text>
-          </View>
+          <VAvatar
+            uri={profile?.avatar_url || null}
+            name={profile?.display_name || "Pandit Ji"}
+            size={80}
+            isVerified={
+              panditProfile?.verification_status === "verified" ||
+              panditProfile?.verification_status === "approved"
+            }
+            style={styles.avatarLarge}
+          />
           <View style={styles.profileInfo}>
             <Text variant="h2">{profile?.display_name || "Pandit Ji"}</Text>
             <Text variant="caption" color={colors.textSecondary}>
@@ -479,6 +485,7 @@ export const PanditProfileScreen: React.FC = () => {
               key={offering.id}
               offering={offering}
               onUpdatePrice={updatePrice}
+              onNavigateToTemples={() => navigation.navigate("PanditTemples")}
             />
           ))
         ) : (

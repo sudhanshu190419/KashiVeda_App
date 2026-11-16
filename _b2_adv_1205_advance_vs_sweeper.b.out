@@ -1,0 +1,14 @@
+BEGIN
+ERROR:  deadlock detected
+DETAIL:  Process 34512 waits for ShareLock on transaction 1336; blocked by process 34804.
+Process 34804 waits for ShareLock on transaction 1335; blocked by process 34512.
+HINT:  See server log for query details.
+CONTEXT:  while updating tuple (0,13) in relation "bookings"
+SQL statement "UPDATE public.bookings
+            SET status = 'cancelled'::public.booking_status,
+                cancellation_reason = 'payment_timeout',
+                cancelled_at = COALESCE(cancelled_at, now()),
+                updated_at = now()
+            WHERE id = v_order.booking_id
+              AND status = 'payment_pending'::public.booking_status"
+PL/pgSQL function expire_stale_payment_orders(integer) line 39 at SQL statement

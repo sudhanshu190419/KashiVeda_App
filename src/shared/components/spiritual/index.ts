@@ -46,6 +46,9 @@ export type { VerificationBadgeProps } from './VerificationBadge';
 export { UpcomingPujaCard } from './UpcomingPujaCard';
 export type { UpcomingPujaCardProps } from './UpcomingPujaCard';
 
+export { OnlinePujaUpcomingCard } from './OnlinePujaUpcomingCard';
+export type { OnlinePujaUpcomingCardProps } from './OnlinePujaUpcomingCard';
+
 export { PujaKitCard } from './PujaKitCard';
 export type { PujaKitCardProps, PujaKitItem } from './PujaKitCard';
 

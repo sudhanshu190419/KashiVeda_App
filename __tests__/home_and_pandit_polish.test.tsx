@@ -67,6 +67,33 @@ jest.mock("../src/features/auth/AuthContext.tsx", () => ({
   AuthProvider: ({ children }: any) => children,
 }));
 
+jest.mock("../src/features/discovery/hooks/usePanditDirectory.ts", () => ({
+  usePanditDirectory: () => ({
+    pandits: [
+      {
+        id: "pandit-1",
+        user_id: "user-1",
+        display_name: "Pt. Ramkrishna Shastri",
+        avatar_url: null,
+        bio: "Vedic priest from Varanasi",
+        years_experience: 22,
+        rating_avg: 4.8,
+        rating_count: 42,
+        languages: ["Sanskrit", "Hindi"],
+        offering_names: ["Rudrabhishek", "Mahamrityunjaya"],
+        puja_price: 2100,
+        public_status: "available",
+        distance_km: null,
+        kundli_enabled: false,
+        kundli_price: null,
+      },
+    ],
+    loading: false,
+    error: null,
+    refresh: jest.fn(),
+  }),
+}));
+
 function extractAllText(node: any): string {
   function collect(n: any): string {
     if (!n) return "";
@@ -193,49 +220,39 @@ describe("Milestone 1: Home Screen & PanditCard Polish Test Suite", () => {
   });
 
   describe("R1: Home Screen Sacred Puja Mode Cards", () => {
-    it("renders mode titles ('Home Puja', 'Online Puja', 'Temple Puja') and circular icons", async () => {
+    it("renders mode titles ('Home Pooja', 'Online Pooja', 'Temple Pooja') and descriptions", async () => {
       let renderer: any;
       await act(async () => {
         renderer = renderWithProviders(<HomeScreen />);
       });
 
       const allText = extractAllText(renderer.toJSON());
-      expect(allText).toContain("Home Puja");
-      expect(allText).toContain("Online Puja");
-      expect(allText).toContain("Temple Puja");
+      expect(allText).toContain("Home Pooja");
+      expect(allText).toContain("Online Pooja");
+      expect(allText).toContain("Temple Pooja");
+      expect(allText).toContain("Personalized pooja at your home");
+      expect(allText).toContain("Attend pooja live from anywhere");
+      expect(allText).toContain("Get your pooja performed at sacred temples");
 
-      // Verify circular icon wrappers exist within each of the three mode cards
+      // Verify each card has its accessibility button
       const homeCard = renderer.root.findByProps({ accessibilityLabel: "Explore Home Pujas" });
       const onlineCard = renderer.root.findByProps({ accessibilityLabel: "Explore Online Pujas" });
       const templeCard = renderer.root.findByProps({ accessibilityLabel: "Explore Temple Pujas" });
-
-      const findCircleIn = (parent: any) =>
-        parent.findAll((node: any) => {
-          const style = Array.isArray(node.props?.style)
-            ? Object.assign({}, ...node.props.style)
-            : node.props?.style;
-          return style?.width === 38 && style?.height === 38 && style?.borderRadius === 19;
-        });
-
-      expect(findCircleIn(homeCard).length).toBeGreaterThanOrEqual(1);
-      expect(findCircleIn(onlineCard).length).toBeGreaterThanOrEqual(1);
-      expect(findCircleIn(templeCard).length).toBeGreaterThanOrEqual(1);
+      expect(homeCard).toBeDefined();
+      expect(onlineCard).toBeDefined();
+      expect(templeCard).toBeDefined();
     });
 
-    it("does NOT render bottom subtitle lines ('At Home', 'Live Darshan', 'In Sanctum' and Hindi equivalents)", async () => {
+    it("renders pre-shaped temple arch images with contain resizeMode on each card", async () => {
       let renderer: any;
       await act(async () => {
         renderer = renderWithProviders(<HomeScreen />);
       });
 
-      const allText = extractAllText(renderer.toJSON());
-      // Subtitles must be removed from the visible card UI
-      expect(allText).not.toContain("At Home");
-      expect(allText).not.toContain("Live Darshan");
-      expect(allText).not.toContain("In Sanctum");
-      expect(allText).not.toContain("यजमान गृह");
-      expect(allText).not.toContain("लाइव वीडियो");
-      expect(allText).not.toContain("मंदिर गर्भगृह");
+      const images = renderer.root.findAll(
+        (node: any) => node.type === "Image" && node.props?.resizeMode === "contain"
+      );
+      expect(images.length).toBeGreaterThanOrEqual(3);
     });
 
     it("navigates to CustomerTabs -> Explore with serviceMode for each of the 3 mode cards", async () => {
@@ -273,7 +290,25 @@ describe("Milestone 1: Home Screen & PanditCard Polish Test Suite", () => {
       });
     });
 
-    it("maintains balanced card minHeight (88 or 96dp) and activeOpacity touch feedback", async () => {
+    it("navigates to CustomerTabs -> Explore on 'All Modes' link press", async () => {
+      let renderer: any;
+      await act(async () => {
+        renderer = renderWithProviders(<HomeScreen />);
+      });
+
+      const allModesBtn = renderer.root.findByProps({ accessibilityLabel: "Browse All Pujas" });
+      expect(allModesBtn).toBeDefined();
+
+      act(() => {
+        allModesBtn.props.onPress();
+      });
+      expect(mockNavigate).toHaveBeenCalledWith("CustomerTabs", {
+        screen: "Explore",
+        params: { initialTab: "pujas" },
+      });
+    });
+
+    it("maintains touch feedback and responsive card structure with equal flex layout", async () => {
       let renderer: any;
       await act(async () => {
         renderer = renderWithProviders(<HomeScreen />);
@@ -286,9 +321,17 @@ describe("Milestone 1: Home Screen & PanditCard Polish Test Suite", () => {
         const style = Array.isArray(node.props?.style)
           ? Object.assign({}, ...node.props.style)
           : node.props?.style;
-        return (style?.minHeight === 88 || style?.minHeight === 96) && style?.borderWidth === 1;
+        return style?.flex === 1;
       });
       expect(cards.length).toBeGreaterThanOrEqual(3);
+
+      const cardBodies = renderer.root.findAll((node: any) => {
+        const style = Array.isArray(node.props?.style)
+          ? Object.assign({}, ...node.props.style)
+          : node.props?.style;
+        return style?.borderBottomLeftRadius === 16 && style?.borderWidth === 1;
+      });
+      expect(cardBodies.length).toBeGreaterThanOrEqual(3);
     });
   });
 
@@ -451,6 +494,69 @@ describe("Milestone 1: Home Screen & PanditCard Polish Test Suite", () => {
         pujasOfferedBtn.props.onPress();
       });
       expect(handlePress).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("R4: Home Screen Personalized Kundli Banner", () => {
+    it("renders the Kundli banner with badge, headline, subtitle, and navigates on CTA press", async () => {
+      mockNavigate.mockClear();
+
+      let renderer: any;
+      await act(async () => {
+        renderer = renderWithProviders(<HomeScreen />);
+      });
+
+      const jsonStr = JSON.stringify(renderer.toJSON());
+
+      // 1. Paid Service badge
+      expect(jsonStr).toContain("Paid Service");
+
+      // 2. Personalized Kundli headline
+      expect(jsonStr).toContain("Get Your Personalized");
+      expect(jsonStr).toContain("Kundli");
+      expect(jsonStr).toContain(" (Birth Chart)");
+
+      // 3. Subtitle with devanagari planet token
+      expect(jsonStr).toContain("Detailed analysis of your ग्रह (planets)");
+
+      // 4. CTA button
+      expect(jsonStr).toContain("Get Your Kundli");
+
+      // 5. Test button press navigation
+      const ctaBtn = renderer.root.find((node: any) =>
+        node.props?.accessibilityRole === "button" &&
+        node.props?.accessibilityLabel === "Get Your Kundli"
+      );
+      expect(ctaBtn).toBeDefined();
+
+      act(() => {
+        ctaBtn.props.onPress();
+      });
+
+      expect(mockNavigate).toHaveBeenCalledWith("KundliWizard", undefined);
+    });
+  });
+
+  describe("R5: Why Choose KashiVeda Section", () => {
+    it("renders the 5 trust pillars with icons and labels", async () => {
+      let renderer: any;
+      await act(async () => {
+        renderer = renderWithProviders(<HomeScreen />);
+      });
+
+      const jsonStr = JSON.stringify(renderer.toJSON());
+
+      expect(jsonStr).toContain("Why Choose KashiVeda?");
+      expect(jsonStr).toContain("Authentic");
+      expect(jsonStr).toContain("Tradition");
+      expect(jsonStr).toContain("Verified");
+      expect(jsonStr).toContain("Pandits");
+      expect(jsonStr).toContain("Online");
+      expect(jsonStr).toContain("Pooja");
+      expect(jsonStr).toContain("Home &");
+      expect(jsonStr).toContain("Temple");
+      expect(jsonStr).toContain("Dedicated");
+      expect(jsonStr).toContain("Support");
     });
   });
 });

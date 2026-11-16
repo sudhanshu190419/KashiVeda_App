@@ -1,0 +1,3 @@
+BEGIN
+ERROR:  Reschedule request is not in requested status (current status: expired).
+CONTEXT:  PL/pgSQL function confirm_booking_payment(uuid,text,numeric,text,jsonb) line 782 at RAISE

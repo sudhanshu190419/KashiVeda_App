@@ -159,8 +159,8 @@ describe('Core Cards Showcase', () => {
     });
   });
 
-  describe('PujaCard (Design A - Horizontal Banner)', () => {
-    it('renders ritual card with top banner, category badge, duration and 48dp CTA without emojis or static price', () => {
+  describe('PujaCard (Sacred Card with Image & Duration)', () => {
+    it('renders ritual card with thumbnail, benefit description, duration pill and chevron without emojis or static price', () => {
       const handlePress = jest.fn();
       const renderer = renderWithProviders(
         <PujaCard
@@ -182,24 +182,22 @@ describe('Core Cards Showcase', () => {
 
       const allText = extractAllText(renderer.toJSON());
       expect(allText).toContain('Rudrabhishek Puja');
-      expect(allText).toContain('SHIVA PUJAS');
+      expect(allText).toContain('Holy bath ritual of Lord Shiva');
       expect(allText).toContain('90 mins');
-      expect(allText).toContain('1 Pandit');
-      expect(allText).toContain('Book Puja');
       // Verify static price is NOT rendered on the card (deferred to booking flow)
       expect(allText).not.toContain('₹2,100');
       // No clock emoji
       expect(allText).not.toContain('⏱');
     });
 
-    it('renders HOME ONLY badge when ritual is restricted to home visit', () => {
+    it('renders fallback benefit description and duration for sacred ritual', () => {
       const handlePress = jest.fn();
       const renderer = renderWithProviders(
         <PujaCard
           puja={{
             id: 'puja-2',
             name: 'Griha Pravesh Puja',
-            description: 'Home consecration ceremony',
+            description: null,
             category_id: 'cat-2',
             category: { id: 'cat-2', name: 'Vastu' },
             default_duration_minutes: 180,
@@ -213,9 +211,8 @@ describe('Core Cards Showcase', () => {
 
       const allText = extractAllText(renderer.toJSON());
       expect(allText).toContain('Griha Pravesh Puja');
-      expect(allText).toContain('HOME ONLY');
+      expect(allText).toContain('For peace and positivity in home');
       expect(allText).toContain('180 mins');
-      expect(allText).toContain('Book Puja');
     });
   });
 });

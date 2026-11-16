@@ -1,6 +1,7 @@
 // src/features/astrology/services/astrologyPaymentService.ts
 import RazorpayCheckout from "react-native-razorpay";
 import { supabase } from "../../../infrastructure/supabase/client.ts";
+import { toPaymentCheckoutError } from "../../../shared/utils/paymentCheckout.ts";
 import { AstrologySubscription, AstrologySubscriptionStatus } from "../types/astrology.types.ts";
 
 export interface RazorpayOrderResponse {
@@ -46,7 +47,8 @@ export const astrologyPaymentService = {
     });
 
     if (error) {
-      throw new Error(error.message || "Failed to initialize payment gateway order.");
+      // Preserve the server message and machine-readable 409 codes.
+      throw await toPaymentCheckoutError(error, "Failed to initialize payment gateway order.");
     }
 
     if (!data || !data.razorpay_order_id) {

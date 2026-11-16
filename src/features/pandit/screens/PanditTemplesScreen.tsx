@@ -22,6 +22,7 @@ import { colors, radius, spacing } from "../../../shared/theme/index.ts";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { Temple } from "../../booking/types/booking.types.ts";
 import { panditTempleService } from "../services/panditTempleService.ts";
+import { PanditTemplePujasModal } from "../components/PanditTemplePujasModal.tsx";
 import {
   PanditTempleAssociation,
   TempleAdditionRequest,
@@ -40,6 +41,8 @@ export const PanditTemplesScreen: React.FC = () => {
   // Modals
   const [showAssociateModal, setShowAssociateModal] = useState<boolean>(false);
   const [showSuggestModal, setShowSuggestModal] = useState<boolean>(false);
+  const [showPricingModal, setShowPricingModal] = useState<boolean>(false);
+  const [pricingModalAssoc, setPricingModalAssoc] = useState<PanditTempleAssociation | null>(null);
   const [selectedTempleId, setSelectedTempleId] = useState<string>("");
   const [submittingAssoc, setSubmittingAssoc] = useState<boolean>(false);
 
@@ -252,6 +255,26 @@ export const PanditTemplesScreen: React.FC = () => {
                       </Text>
                     </View>
                   </View>
+
+                  {assoc.status === "approved" && assoc.is_active && (
+                    <View style={styles.cardFooterRow}>
+                      <Text variant="caption" color={colors.textSecondary}>
+                        Sanctum Rituals &amp; Dakshina
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setPricingModalAssoc(assoc);
+                          setShowPricingModal(true);
+                        }}
+                        style={styles.configurePricingBtn}
+                        activeOpacity={0.7}
+                      >
+                        <Text variant="captionMedium" color={colors.primary} style={{ fontWeight: "700" }}>
+                          Configure Puja Pricing &gt;
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
 
                   {assoc.status === "rejected" && assoc.rejection_reason && (
                     <View style={styles.rejectionBox}>
@@ -513,6 +536,34 @@ export const PanditTemplesScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
+
+      {/* Modal: Configure Temple-Specific Puja Pricing */}
+      {pricingModalAssoc && (
+        <PanditTemplePujasModal
+          visible={showPricingModal}
+          temple={
+            pricingModalAssoc.temple
+              ? ({
+                  id: pricingModalAssoc.temple_id,
+                  name: pricingModalAssoc.temple.name,
+                  address: pricingModalAssoc.temple.address || undefined,
+                  city: pricingModalAssoc.temple.city,
+                  state: pricingModalAssoc.temple.state || "Uttar Pradesh",
+                  is_active: true,
+                } as Temple)
+              : null
+          }
+          association={pricingModalAssoc}
+          panditId={panditProfile?.id || pricingModalAssoc.pandit_id || ""}
+          onClose={() => {
+            setShowPricingModal(false);
+            setPricingModalAssoc(null);
+          }}
+          onSaved={() => {
+            loadAll();
+          }}
+        />
+      )}
     </ScreenContainer>
   );
 };
@@ -595,6 +646,10 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     borderTopWidth: 1,
     borderTopColor: colors.border,
+  },
+  configurePricingBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: spacing.xs,
   },
   requestCard: {
     padding: spacing.sm,

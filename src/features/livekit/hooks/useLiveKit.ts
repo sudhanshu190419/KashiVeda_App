@@ -16,6 +16,7 @@
 
 import '../polyfills.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import {
   Room,
   RoomEvent,
@@ -36,6 +37,38 @@ import type {
 } from '../types/index.ts';
 
 const CONNECTION_TIMEOUT_MS = 30_000;
+
+interface ExtendedMediaDeviceInfo {
+  deviceId: string;
+  groupId?: string;
+  kind: 'audioinput' | 'videoinput' | 'audiooutput' | string;
+  label?: string;
+  facing?: string;
+}
+
+/**
+ * Helper to match React Native WebRTC media devices against target camera facing direction.
+ * Checks native 'facing' property ('front' / 'environment') as well as standard label descriptors.
+ */
+function isDeviceMatchingFacing(
+  device: ExtendedMediaDeviceInfo,
+  targetFacing: 'front' | 'environment',
+): boolean {
+  if (device.kind !== 'videoinput') return false;
+
+  const facing = typeof device.facing === 'string' ? device.facing.toLowerCase() : '';
+  const label = typeof device.label === 'string' ? device.label.toLowerCase() : '';
+
+  if (targetFacing === 'environment') {
+    if (facing === 'environment' || facing === 'back') return true;
+    if (label.includes('back') || label.includes('rear') || label.includes('environment')) return true;
+    return false;
+  } else {
+    if (facing === 'front' || facing === 'user') return true;
+    if (label.includes('front') || label.includes('user') || label.includes('selfie')) return true;
+    return false;
+  }
+}
 
 function toParticipantInfo(
   participant: Participant,
@@ -88,10 +121,38 @@ const INITIAL_STATE: LiveKitRoomState = {
 export function useLiveKit() {
   const [roomState, setRoomState] = useState<LiveKitRoomState>(INITIAL_STATE);
   const [isFrontCamera, setIsFrontCamera] = useState<boolean>(true);
+  const [audioOutputs, setAudioOutputs] = useState<string[]>([]);
+  const [selectedAudioOutput, setSelectedAudioOutput] = useState<string | null>(null);
 
   const roomRef = useRef<Room | null>(null);
   const isMountedRef = useRef(true);
   const disconnectRequestedRef = useRef(false);
+  const isAudioSessionActiveRef = useRef(false);
+  const isSwitchingCameraRef = useRef(false);
+
+  /**
+   * Idempotently stop native audio session and release screen lock.
+   */
+  const safeStopAudioSession = useCallback(async () => {
+    try {
+      InCallManager.setKeepScreenOn(false);
+    } catch {
+      // quiet catch
+    }
+    try {
+      InCallManager.stop();
+    } catch {
+      // quiet catch
+    }
+    if (isAudioSessionActiveRef.current) {
+      isAudioSessionActiveRef.current = false;
+      try {
+        await AudioSession.stopAudioSession();
+      } catch (err) {
+        console.warn('[LiveKit] stopAudioSession warning:', err);
+      }
+    }
+  }, []);
 
   // Participant & Room Event Handlers
   const handleParticipantConnected = useCallback(
@@ -260,11 +321,9 @@ export function useLiveKit() {
       room.off(RoomEvent.ActiveSpeakersChanged, handleActiveSpeakersChanged);
       room.off(RoomEvent.ParticipantAttributesChanged, handleParticipantAttributesChanged);
 
-      try {
-        InCallManager.stop();
-      } catch {
-        // quiet catch
-      }
+      safeStopAudioSession().catch((e) =>
+        console.warn('[LiveKit] stopAudioSession on unmount warning:', e),
+      );
 
       if (
         !disconnectRequestedRef.current &&
@@ -287,6 +346,7 @@ export function useLiveKit() {
     handleTrackMutedOrUnmuted,
     handleActiveSpeakersChanged,
     handleParticipantAttributesChanged,
+    safeStopAudioSession,
   ]);
 
   /**
@@ -355,23 +415,26 @@ export function useLiveKit() {
         await AudioSession.configureAudio({
           android: {
             preferredOutputList: [
-              'speaker',
               'bluetooth',
               'headset',
+              'speaker',
               'earpiece',
             ],
             audioTypeOptions: AndroidAudioTypePresets.communication,
           },
+          ios: {
+            defaultOutput: 'speaker',
+          },
         });
 
         await AudioSession.startAudioSession();
+        isAudioSessionActiveRef.current = true;
 
+        // Keep screen on during sacred ritual (non-routing functionality)
         try {
-          InCallManager.start({ media: 'video' });
-          InCallManager.setForceSpeakerphoneOn(true);
           InCallManager.setKeepScreenOn(true);
-        } catch (audioErr) {
-          console.warn('[LiveKit] InCallManager setup warning:', audioErr);
+        } catch (screenErr) {
+          console.warn('[LiveKit] Keep screen on warning:', screenErr);
         }
 
         const connectOptions: RoomConnectOptions = {
@@ -386,6 +449,29 @@ export function useLiveKit() {
           room.connect(url, token, connectOptions),
           timeoutPromise,
         ]);
+
+        // Query initial available audio outputs
+        try {
+          const outputs = await AudioSession.getAudioOutputs();
+          if (isMountedRef.current && Array.isArray(outputs)) {
+            setAudioOutputs(outputs);
+            if (Platform.OS === 'android') {
+              if (outputs.includes('bluetooth')) {
+                setSelectedAudioOutput('bluetooth');
+              } else if (outputs.includes('headset')) {
+                setSelectedAudioOutput('headset');
+              } else if (outputs.includes('speaker')) {
+                setSelectedAudioOutput('speaker');
+              } else if (outputs.length > 0) {
+                setSelectedAudioOutput(outputs[0]);
+              }
+            } else {
+              setSelectedAudioOutput('default');
+            }
+          }
+        } catch (outputErr) {
+          console.warn('[LiveKit] Query audio outputs warning:', outputErr);
+        }
 
         // Transition to media publishing stage
         connectionStage = 'media_publishing';
@@ -472,11 +558,7 @@ export function useLiveKit() {
         } catch {
           // quiet catch
         }
-        try {
-          InCallManager.stop();
-        } catch {
-          // quiet catch
-        }
+        await safeStopAudioSession();
         setRoomState({
           ...INITIAL_STATE,
           error: errorMessage,
@@ -484,7 +566,7 @@ export function useLiveKit() {
         throw error;
       }
     },
-    [],
+    [safeStopAudioSession],
   );
 
   /**
@@ -497,19 +579,21 @@ export function useLiveKit() {
     disconnectRequestedRef.current = true;
 
     try {
-      InCallManager.stop();
-    } catch {
-      // quiet catch
-    }
-
-    try {
       room.disconnect();
     } catch (err) {
       console.warn('[LiveKit] Disconnect error:', err);
     }
 
+    safeStopAudioSession().catch((e) =>
+      console.warn('[LiveKit] stopAudioSession warning:', e),
+    );
+
+    setSelectedAudioOutput(null);
+    setAudioOutputs([]);
+    setIsFrontCamera(true);
+    isSwitchingCameraRef.current = false;
     setRoomState(INITIAL_STATE);
-  }, []);
+  }, [safeStopAudioSession]);
 
   /**
    * Toggle camera enable/disable.
@@ -568,39 +652,180 @@ export function useLiveKit() {
   }, [roomState.isMicrophoneEnabled]);
 
   /**
-   * Switch between front and back cameras.
+   * Switch between front and back cameras using supported LiveKit React Native APIs.
+   *
+   * Flow:
+   * 1. Validates connection, camera enabled state, and concurrency guard.
+   * 2. Queries Room.getLocalDevices('videoinput') to identify target camera device.
+   * 3. Calls room.switchActiveDevice('videoinput', targetDevice.deviceId).
+   * 4. Falls back to videoTrack.restartTrack({ facingMode }) if device enumeration fails.
+   * 5. Updates isFrontCamera state ONLY after confirmed successful switch.
    */
   const switchCamera = useCallback(async (): Promise<boolean> => {
     const room = roomRef.current;
     if (!room || room.state !== LKConnectionState.Connected) {
+      console.warn('[LiveKit] Cannot switch camera: room is not connected.');
       return isFrontCamera;
+    }
+
+    if (isSwitchingCameraRef.current) {
+      console.warn('[LiveKit] Camera switch already in progress, ignoring concurrent tap.');
+      return isFrontCamera;
+    }
+
+    if (!roomState.isCameraEnabled) {
+      console.warn('[LiveKit] Cannot switch camera while camera is disabled.');
+      return isFrontCamera;
+    }
+
+    const cameraPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const videoTrack = cameraPub?.videoTrack as LocalVideoTrack | undefined;
+
+    if (!cameraPub || !videoTrack) {
+      console.warn('[LiveKit] Cannot switch camera: no active camera publication or video track found.');
+      return isFrontCamera;
+    }
+
+    isSwitchingCameraRef.current = true;
+    try {
+      const targetIsFront = !isFrontCamera;
+      const targetFacing: 'front' | 'environment' = targetIsFront ? 'front' : 'environment';
+      const targetFacingMode: 'user' | 'environment' = targetIsFront ? 'user' : 'environment';
+
+      let switched = false;
+
+      // 1. Enumerate devices through supported Room.getLocalDevices API
+      try {
+        const devices = (await Room.getLocalDevices('videoinput')) as ExtendedMediaDeviceInfo[];
+        const targetDevice = Array.isArray(devices)
+          ? devices.find((d) => isDeviceMatchingFacing(d, targetFacing))
+          : undefined;
+
+        if (targetDevice?.deviceId) {
+          switched = await room.switchActiveDevice('videoinput', targetDevice.deviceId);
+        }
+      } catch (deviceError) {
+        console.warn('[LiveKit] switchActiveDevice failed, attempting fallback to restartTrack:', deviceError);
+      }
+
+      // 2. Fallback: restart track directly with facingMode constraint if switchActiveDevice was not successful
+      if (!switched) {
+        try {
+          await videoTrack.restartTrack({ facingMode: targetFacingMode });
+          switched = true;
+        } catch (restartError) {
+          console.error('[LiveKit] restartTrack fallback failed:', restartError);
+        }
+      }
+
+      if (switched) {
+        if (isMountedRef.current) {
+          setIsFrontCamera(targetIsFront);
+        }
+        return targetIsFront;
+      } else {
+        console.error('[LiveKit] Failed to switch camera to', targetFacing);
+        return isFrontCamera;
+      }
+    } catch (error) {
+      console.error('[LiveKit] Unexpected error during camera switch:', error);
+      return isFrontCamera;
+    } finally {
+      isSwitchingCameraRef.current = false;
+    }
+  }, [isFrontCamera, roomState.isCameraEnabled]);
+
+  /**
+   * Select a specific audio output device (Android: 'speaker', 'bluetooth', 'headset', 'earpiece').
+   */
+  const selectAudioOutput = useCallback(async (deviceId: string): Promise<void> => {
+    try {
+      await AudioSession.selectAudioOutput(deviceId);
+      setSelectedAudioOutput(deviceId);
+    } catch (err) {
+      console.warn('[LiveKit] selectAudioOutput failed:', err);
+    }
+  }, []);
+
+  /**
+   * Dynamically query currently available audio output devices from the platform.
+   * Useful to refresh devices immediately before showing an audio output picker modal.
+   */
+  const refreshAudioOutputs = useCallback(async (): Promise<string[]> => {
+    try {
+      const outputs = await AudioSession.getAudioOutputs();
+      if (Array.isArray(outputs)) {
+        if (isMountedRef.current) {
+          setAudioOutputs(outputs);
+        }
+        return outputs;
+      }
+      return [];
+    } catch (err) {
+      console.warn('[LiveKit] refreshAudioOutputs warning:', err);
+      return [];
+    }
+  }, []);
+
+  /**
+   * Native iOS Audio Route Picker (AirPods / iPhone / Bluetooth / AirPlay).
+   */
+  const showAudioRoutePicker = useCallback(async (): Promise<void> => {
+    if (Platform.OS === 'ios') {
+      try {
+        await AudioSession.showAudioRoutePicker();
+      } catch (err) {
+        console.warn('[LiveKit] showAudioRoutePicker failed:', err);
+      }
+    }
+  }, []);
+
+  /**
+   * Cycle to next available audio output (Android) or open native route picker (iOS).
+   */
+  const cycleAudioOutput = useCallback(async (): Promise<string | null> => {
+    if (Platform.OS === 'ios') {
+      await showAudioRoutePicker();
+      return 'ios_picker';
     }
 
     try {
-      const cameraPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
-      const videoTrack = cameraPub?.videoTrack as LocalVideoTrack | undefined;
-
-      if (videoTrack && typeof (videoTrack as any).switchCamera === 'function') {
-        await (videoTrack as any).switchCamera();
-        const nextFront = !isFrontCamera;
-        setIsFrontCamera(nextFront);
-        return nextFront;
+      const outputs = await AudioSession.getAudioOutputs();
+      if (!outputs || outputs.length === 0) return null;
+      if (isMountedRef.current) {
+        setAudioOutputs(outputs);
       }
-      return isFrontCamera;
-    } catch (error) {
-      console.error('[LiveKit] Switch camera failed:', error);
-      return isFrontCamera;
+
+      const current = selectedAudioOutput ?? (outputs.includes('speaker') ? 'speaker' : outputs[0]);
+      const currentIndex = outputs.indexOf(current);
+      const nextIndex = (currentIndex + 1) % outputs.length;
+      const nextOutput = outputs[nextIndex];
+
+      await AudioSession.selectAudioOutput(nextOutput);
+      if (isMountedRef.current) {
+        setSelectedAudioOutput(nextOutput);
+      }
+      return nextOutput;
+    } catch (err) {
+      console.warn('[LiveKit] cycleAudioOutput failed:', err);
+      return null;
     }
-  }, [isFrontCamera]);
+  }, [selectedAudioOutput, showAudioRoutePicker]);
 
   return {
     roomState,
     room: roomRef.current,
     isFrontCamera,
+    audioOutputs,
+    selectedAudioOutput,
     connect,
     disconnect,
     toggleCamera,
     toggleMicrophone,
     switchCamera,
+    selectAudioOutput,
+    cycleAudioOutput,
+    showAudioRoutePicker,
+    refreshAudioOutputs,
   } as const;
 }

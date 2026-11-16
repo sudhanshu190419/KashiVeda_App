@@ -17,14 +17,33 @@ import { useLanguage } from "../../../shared/i18n/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { formatCurrency, formatDate, formatTime } from "../../../shared/utils/formatters.ts";
 import { useBookingDetails } from "../hooks/useBookingDetails.ts";
+import { parseFiniteAmount } from "../services/bookingService.ts";
 
 type BookingSuccessRouteProp = RouteProp<CustomerStackParamList, "BookingSuccess">;
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
+
+/** Shown instead of a currency figure whenever the balance RPC gave us nothing usable. */
+const BALANCE_NOT_VERIFIED = "Not verified";
+
+/**
+ * How the remaining balance is settled depends on the ritual format: a remote ritual is paid online
+ * before the LiveKit session, while a home or temple dakshina is paid after the ritual in the
+ * Pandit's presence. The note must never tell a home/temple devotee to pay online beforehand.
+ */
+function balanceSettlementNote(amount: number, serviceMode: string): string {
+  if (serviceMode === "remote") {
+    return `Remaining balance of ${formatCurrency(amount)} must be paid online before joining the live session.`;
+  }
+  return `Remaining balance of ${formatCurrency(amount)} is paid after the ritual, in Pandit Ji's presence.`;
+}
 
 export const BookingSuccessScreen: React.FC = () => {
   const navigation = useNavigation<CustomerNavigationProp>();
   const route = useRoute<BookingSuccessRouteProp>();
   const bookingId = route.params?.bookingId || "";
+  // Advance and balance share this route but must not share the copy: a balance payment does not
+  // create or re-confirm the booking, it only settles what was still due on it.
+  const isBalancePayment = route.params?.isBalancePayment === true;
 
   const { colors, spacing, radii } = useTheme();
   const { pick } = useLanguage();
@@ -75,6 +94,23 @@ export const BookingSuccessScreen: React.FC = () => {
   }
 
   const startDate = new Date(booking.scheduled_start_at);
+  // Every figure comes from the calculate_booking_balance() RPC. `bookings.balance_amount` is the
+  // creation-time allocation and is never decremented, so it is never presented as money still due;
+  // `total_paid` is gross and includes refunded transactions, so it is never presented as money paid.
+  const outstandingBalance = parseFiniteAmount(booking.outstanding_balance);
+  const isBalanceVerified = booking.balance_verified !== false && outstandingBalance !== null;
+  // Amount actually retained after processed refunds. Unknown stays null so the screen can say
+  // "Not verified" instead of inventing a ₹0.00 or reporting an unconfirmed allocation.
+  const netPaidAmount = isBalanceVerified ? parseFiniteAmount(booking.net_paid) : null;
+  const paidAmount = netPaidAmount !== null && netPaidAmount > 0 ? netPaidAmount : null;
+  // A 100% booking (the 24-hour window) settles the whole dakshina upfront; calling that an
+  // "Advance Paid" understates what the devotee has already paid.
+  const isFullPaymentBooking = booking.advance_percent >= 100 || booking.balance_amount === 0;
+  const paidLabel = isBalancePayment
+    ? "Total Paid"
+    : isFullPaymentBooking
+    ? "Full Amount Paid"
+    : "Advance Paid";
 
   return (
     <ScreenWrapper
@@ -87,10 +123,17 @@ export const BookingSuccessScreen: React.FC = () => {
         <View style={styles.celebrationHeader}>
           
           <VText variant="displayHero" color="brandPrimary" align="center" style={styles.mainTitle}>
-            Sankalp Confirmed!
+            {isBalancePayment
+              ? pick("शेष राशि प्राप्त हुई", "Balance Payment Received")
+              : "Sankalp Confirmed!"}
           </VText>
           <VText variant="bodyLarge" color="textMuted" align="center" style={styles.subTitle}>
-            Har Har Mahadev! Your sacred ritual has been successfully scheduled.
+            {isBalancePayment
+              ? pick(
+                  "हर हर महादेव! आपका शेष भुगतान सफलतापूर्वक प्राप्त हुआ। आपका अनुष्ठान पूर्व निर्धारित कार्यक्रम के अनुसार जारी है।",
+                  "Har Har Mahadev! Your balance payment has been received. Your ritual remains scheduled as planned."
+                )
+              : "Har Har Mahadev! Your sacred ritual has been successfully scheduled."}
           </VText>
         </View>
 
@@ -117,7 +160,7 @@ export const BookingSuccessScreen: React.FC = () => {
 
           <View style={styles.detailRow}>
             <VText variant="caption" color="textMuted">Pandit Ji</VText>
-            <VText variant="bodyMedium" weight="600">{booking.pandit?.display_name || "Assigned Pandit Ji"}</VText>
+            <VText variant="bodyMedium" weight="600">{booking.pandit?.display_name || "Pandit details unavailable"}</VText>
           </View>
 
           <View style={styles.detailRow}>
@@ -147,14 +190,20 @@ export const BookingSuccessScreen: React.FC = () => {
 
           <VDivider style={{ marginVertical: spacing.md }} />
 
-          <View style={styles.detailRow}>
-            <VText variant="caption" color="textMuted">Advance Paid</VText>
-            <VText variant="headlineMedium" color="brandPrimary">
-              {formatCurrency(booking.advance_amount)}
+          <View style={styles.detailRow} testID="booking-success-paid-row">
+            <VText variant="caption" color="textMuted">
+              {paidLabel}
+            </VText>
+            <VText
+              variant="headlineMedium"
+              color={paidAmount === null ? "textMuted" : "brandPrimary"}
+              testID="booking-success-paid-amount"
+            >
+              {paidAmount === null ? BALANCE_NOT_VERIFIED : formatCurrency(paidAmount)}
             </VText>
           </View>
 
-          {booking.balance_amount > 0 && (
+          {outstandingBalance !== null && outstandingBalance > 0 && (
             <View
               style={[
                 styles.balanceNote,
@@ -164,9 +213,30 @@ export const BookingSuccessScreen: React.FC = () => {
                   marginTop: spacing.sm,
                 },
               ]}
+              testID="booking-success-balance-note"
             >
               <VText variant="caption" color="textMuted">
-                Remaining balance of {formatCurrency(booking.balance_amount)} will be settled online before the ritual.
+                {balanceSettlementNote(outstandingBalance, booking.service_mode)}
+              </VText>
+            </View>
+          )}
+
+          {paidAmount === null && (
+            <View
+              style={[
+                styles.unverifiedNote,
+                {
+                  backgroundColor: colors.warningBg,
+                  borderColor: colors.warningFg,
+                  borderRadius: radii.sm,
+                  marginTop: spacing.sm,
+                },
+              ]}
+              testID="booking-success-payment-unverified"
+            >
+              <VText variant="caption" color="warningFg">
+                We could not verify your payment amounts right now. Open the full booking details for
+                the latest confirmed figures — this does not mean a payment failed.
               </VText>
             </View>
           )}
@@ -175,7 +245,7 @@ export const BookingSuccessScreen: React.FC = () => {
           <View style={{ marginTop: spacing.md, width: "100%" }}>
             <EscrowBadge
               status="confirmed"
-              amountInr={booking.advance_amount}
+              amountInr={paidAmount ?? undefined}
               message={pick(
                 "50% एस्क्रो सुरक्षा: पूर्णाहूति के उपरांत ही दक्षिणा पंडित जी को अंतरित होगी।",
                 "50% RBI Escrow Protection: Funds held securely until Vedic Purnahuti verification."
@@ -292,6 +362,10 @@ const styles = StyleSheet.create({
   },
   balanceNote: {
     padding: 12,
+  },
+  unverifiedNote: {
+    padding: 12,
+    borderWidth: 1,
   },
   instructionsCard: {
     padding: 16,

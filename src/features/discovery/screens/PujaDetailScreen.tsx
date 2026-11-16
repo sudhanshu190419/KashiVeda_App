@@ -1,10 +1,11 @@
 // src/features/discovery/screens/PujaDetailScreen.tsx
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Image,
   Platform,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -16,18 +17,22 @@ import {
   AppBar,
   VText,
   VCard,
-  VTag,
   StickyBottomBar,
   VEmptyState as EmptyState,
 } from "../../../shared/components/index.ts";
-import { Ionicons, MaterialCommunityIcons, MaterialIcons } from "../../../shared/components/icons/index.ts";
+import { Ionicons, MaterialCommunityIcons } from "../../../shared/components/icons/index.ts";
 import { useTheme } from "../../../shared/theme/index.ts";
 import { useLanguage } from "../../../shared/i18n/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
 import { usePujaDetail } from "../hooks/usePujaDetail.ts";
 import { ServiceMode } from "../types/discovery.ts";
-import { resolvePujaImage } from "../components/PujaCard.tsx";
+import {
+  DEFAULT_PUJA_BENEFITS,
+  getPujaImageSource,
+  resolvePujaBenefit,
+  resolvePujaDuration,
+} from "../components/PujaCard.tsx";
 
 type PujaDetailRouteProp = RouteProp<CustomerStackParamList, "PujaDetail">;
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
@@ -44,6 +49,7 @@ export const PujaDetailScreen: React.FC = () => {
   const [selectedMode, setSelectedMode] = useState<ServiceMode | undefined>(initialMode);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
 
   const {
     puja,
@@ -63,7 +69,93 @@ export const PujaDetailScreen: React.FC = () => {
     }
   };
 
-  const devoteeCity = (route.params as any)?.city || (isHi ? "नई दिल्ली" : "New Delhi");
+  const handleShare = async () => {
+    try {
+      await Share.share({
+        title: puja?.name || pujaName || "Kashi Veda Puja",
+        message: isHi
+          ? `${puja?.name || pujaName} • काशी वेदा पर वैदिक अनुष्ठान। विवरण देखें: https://kashiveda.org/pujas/${pujaId}`
+          : `${puja?.name || pujaName} • Vedic Puja on Kashi Veda. View details: https://kashiveda.org/pujas/${pujaId}`,
+      });
+    } catch {
+      // Ignored
+    }
+  };
+
+  const duration = puja?.default_duration_minutes || resolvePujaDuration(puja || ({ name: pujaName } as any));
+  const benefitText = useMemo(() => {
+    const nameLower = (puja?.name || pujaName || "").toLowerCase();
+    for (const [key, val] of Object.entries(DEFAULT_PUJA_BENEFITS)) {
+      if (nameLower.includes(key)) {
+        return isHi ? val.hi : val.en;
+      }
+    }
+    return resolvePujaBenefit(puja || ({ name: pujaName } as any), isHi);
+  }, [puja, pujaName, isHi]);
+  const imageSource = getPujaImageSource(puja || ({ name: pujaName } as any), (puja as any)?.image_url);
+
+  const auspiciousFor = useMemo(() => {
+    const nameLower = (puja?.name || pujaName || "").toLowerCase();
+    if (nameLower.includes("griha") || nameLower.includes("vastu")) return isHi ? "गृह एवं परिवार" : "Home & Family";
+    if (nameLower.includes("rudra") || nameLower.includes("shiva")) return isHi ? "आरोग्य एवं सुरक्षा" : "Health & Protection";
+    if (nameLower.includes("lakshmi") || nameLower.includes("dhan")) return isHi ? "धन एवं समृद्धि" : "Wealth & Growth";
+    if (nameLower.includes("ganesh") || nameLower.includes("vinayak")) return isHi ? "नूतन कार्य सिद्धि" : "New Beginnings";
+    if (nameLower.includes("satyanarayan") || nameLower.includes("katha")) return isHi ? "परिवार एवं सुख" : "Family Harmony";
+    if (nameLower.includes("navgrah") || nameLower.includes("shanti")) return isHi ? "ग्रह दोष शांति" : "Planetary Peace";
+    return isHi ? "गृह एवं परिवार" : "Home & Family";
+  }, [puja?.name, pujaName, isHi]);
+
+  const aboutDescription = useMemo(() => {
+    if (puja?.description && puja.description.trim().length > 35) {
+      return puja.description;
+    }
+    const name = puja?.name || pujaName || (isHi ? "यह पूजा" : "Griha Test");
+    if (isHi) {
+      return `${name} एक शास्त्रसम्मत वैदिक अनुष्ठान है, जो घर से नकारात्मक ऊर्जा को दूर कर सुख, शांति एवं सकारात्मकता का संचार करता है तथा परिवार के लिए उत्तम स्वास्थ्य एवं समृद्धि का वातावरण निर्मित करता है।`;
+    }
+    return `${name} is a Vedic ritual performed to remove negative energies from your home, bring peace, harmony, and positivity, and create a healthy and prosperous environment for your family.`;
+  }, [puja?.description, puja?.name, pujaName, isHi]);
+
+  const benefitsList = useMemo(() => {
+    const nameLower = (puja?.name || pujaName || "").toLowerCase();
+    if (nameLower.includes("rudra") || nameLower.includes("shiva")) {
+      return [
+        { id: "b1", icon: "shield-checkmark-outline", label: isHi ? "बाधा\nनिवारण" : "Removes\nObstacles" },
+        { id: "b2", icon: "heart-outline", label: isHi ? "उत्तम\nस्वास्थ्य" : "Promotes\nGood Health" },
+        { id: "b3", icon: "sparkles-outline", label: isHi ? "मानसिक\nशांति" : "Brings Peace\n& Harmony" },
+        { id: "b4", icon: "flower-outline", label: isHi ? "शिव\nकृपा" : "Attracts\nProsperity" },
+      ];
+    }
+    if (nameLower.includes("lakshmi")) {
+      return [
+        { id: "b1", icon: "flower-outline", label: isHi ? "समृद्धि\nआकर्षण" : "Attracts\nProsperity" },
+        { id: "b2", icon: "trending-up-outline", label: isHi ? "आर्थिक\nवृद्धि" : "Financial\nGrowth" },
+        { id: "b3", icon: "home-outline", label: isHi ? "गृह\nशांति" : "Brings Peace\n& Harmony" },
+        { id: "b4", icon: "shield-checkmark-outline", label: isHi ? "दोष\nनिवारण" : "Removes\nHardships" },
+      ];
+    }
+    return [
+      { id: "b1", icon: "home-outline", label: isHi ? "वास्तु दोष\nनिवारण" : "Removes\nVastu Dosh" },
+      { id: "b2", icon: "shield-checkmark-outline", label: isHi ? "शांति एवं\nसद्भाव" : "Brings Peace\n& Harmony" },
+      { id: "b3", icon: "heart-outline", label: isHi ? "उत्तम\nस्वास्थ्य" : "Promotes\nGood Health" },
+      { id: "b4", icon: "flower-outline", label: isHi ? "समृद्धि\nआकर्षण" : "Attracts\nProsperity" },
+    ];
+  }, [puja?.name, pujaName, isHi]);
+
+  const pujaIncludesList = useMemo(() => {
+    if (isHi) {
+      return [
+        "योग्य एवं सत्यापित पुरोहित द्वारा पूर्ण वैदिक अनुष्ठान",
+        "समस्त आवश्यक पूजन सामग्री एवं शास्त्रोक्त व्यवस्था",
+        "वैदिक परंपरानुसार मंत्रोच्चार एवं संकल्प विधान",
+      ];
+    }
+    return [
+      "Complete Vedic ritual by a qualified Pandit",
+      "All essential puja samagri and arrangements",
+      "Mantras and sankalp as per Vedic traditions",
+    ];
+  }, [isHi]);
 
   if (!puja && !loading) {
     return (
@@ -113,12 +205,6 @@ export const PujaDetailScreen: React.FC = () => {
       : effectiveMode === "remote"
       ? modePrices?.remote
       : puja?.starting_price || undefined;
-
-  const resolvedUrl = puja
-    ? resolvePujaImage(puja, (puja as any).image_url)
-    : pujaName
-    ? resolvePujaImage({ name: pujaName } as any)
-    : "";
 
   return (
     <ScreenWrapper
@@ -207,20 +293,29 @@ export const PujaDetailScreen: React.FC = () => {
         showBackButton={true}
         onBackPress={() => navigation.goBack()}
         rightComponent={
-          <View
-            style={[
-              styles.cityPill,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.borderDefault,
-                borderRadius: radii.full,
-              },
-            ]}
-          >
-            <Ionicons name="location-sharp" size={12} color={colors.brandPrimary} />
-            <VText variant="caption" color="textMuted" weight="600" style={{ fontSize: 11, marginLeft: 3 }}>
-              {devoteeCity}
-            </VText>
+          <View style={styles.headerRightActions}>
+            <TouchableOpacity
+              onPress={() => setIsFavorite((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel={isFavorite ? "Remove from favorites" : "Add to favorites"}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={styles.headerIconButton}
+            >
+              <Ionicons
+                name={isFavorite ? "heart" : "heart-outline"}
+                size={22}
+                color={isFavorite ? "#DC2626" : "#1E1B18"}
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={handleShare}
+              accessibilityRole="button"
+              accessibilityLabel="Share puja details"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={styles.headerIconButton}
+            >
+              <Ionicons name="share-social-outline" size={22} color="#1E1B18" />
+            </TouchableOpacity>
           </View>
         }
         includeSafeArea={false}
@@ -244,86 +339,116 @@ export const PujaDetailScreen: React.FC = () => {
             )
         }
       >
-        {/* Hero Image Banner (Reused from PujaCard) */}
-        <View style={styles.bannerContainer}>
-          {!imgFailed && resolvedUrl ? (
+        {/* 1. Hero Image Banner Card */}
+        <View style={styles.heroCardContainer}>
+          {!imgFailed && imageSource ? (
             <Image
-              source={{ uri: resolvedUrl }}
-              style={styles.bannerImage}
+              source={imageSource}
+              style={styles.heroImage}
               resizeMode="cover"
               onError={() => setImgFailed(true)}
             />
           ) : (
-            <View style={[styles.bannerFallback, { backgroundColor: colors.surfaceSubtle }]}>
+            <View style={styles.heroFallback}>
               <MaterialCommunityIcons
                 name="temple-hindu"
-                size={44}
+                size={48}
                 color={colors.brandPrimary}
-                style={{ opacity: 0.3 }}
+                style={{ opacity: 0.35 }}
               />
             </View>
           )}
-          {/* Subtle Scrim */}
-          <View style={styles.bannerScrim} />
-          {/* Overlay Badges */}
-          <View style={styles.bannerBadges}>
-            {puja?.category?.name ? (
-              <View style={[styles.categoryPill, { backgroundColor: colors.brandPrimary }]}>
-                <VText variant="caption" color="white" weight="700" style={{ fontSize: 10 }}>
-                  {puja.category.name.toUpperCase()}
-                </VText>
-              </View>
-            ) : null}
-            {puja?.default_duration_minutes ? (
-              <View style={styles.durationPill}>
-                <VText variant="caption" color="white" weight="600" style={{ fontSize: 11 }}>
-                  {`Approx. ${puja.default_duration_minutes} Mins`}
-                </VText>
-              </View>
-            ) : null}
+        </View>
+
+        {/* 2. Title & Subtitle */}
+        <View style={styles.titleContainer}>
+          <VText
+            variant="headlineMedium"
+            weight="700"
+            style={styles.pujaTitle}
+          >
+            {puja?.name || pujaName || (isHi ? "गृह पूजा" : "Griha Test")}
+          </VText>
+          <VText style={styles.pujaSubtitle}>
+            {benefitText}
+          </VText>
+        </View>
+
+        {/* 3. Three-Stat Strip */}
+        <View style={styles.statStrip}>
+          <View style={styles.statCol}>
+            <Ionicons name="time-outline" size={18} color="#C85A17" />
+            <VText style={styles.statSingleText}>{`${duration} mins`}</VText>
+          </View>
+
+          <View style={styles.statDivider} />
+
+          <View style={styles.statCol}>
+            <Ionicons name="leaf-outline" size={18} color="#C85A17" />
+            <View style={{ marginLeft: 6 }}>
+              <VText style={styles.statLabel}>{isHi ? "शुभ फल" : "Auspicious for"}</VText>
+              <VText style={styles.statValue}>{auspiciousFor}</VText>
+            </View>
+          </View>
+
+          <View style={styles.statDivider} />
+
+          <View style={styles.statCol}>
+            <Ionicons name="people-outline" size={18} color="#C85A17" />
+            <View style={{ marginLeft: 6 }}>
+              <VText style={styles.statLabel}>{isHi ? "संपन्नकर्ता" : "Performed by"}</VText>
+              <VText style={styles.statValue}>{isHi ? "अनुभवी पुरोहित" : "Experienced Pandits"}</VText>
+            </View>
           </View>
         </View>
 
-        {/* Content Container */}
-        <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.md, gap: spacing.md }}>
-          {/* Main Puja Overview Card */}
-          <VCard
-            elevation={1}
-            style={[
-              styles.overviewCard,
-              {
-                backgroundColor: colors.surfaceCard,
-                borderColor: colors.borderDefault,
-                borderWidth: 1,
-                padding: spacing.md,
-                borderRadius: radii.lg,
-              },
-            ]}
-          >
-            <VText
-              variant="headlineMedium"
-              color="textPrimary"
-              weight="700"
-              style={{
-                fontFamily: Platform.select({ ios: "Georgia", android: "serif", default: "serif" }),
-              }}
-            >
-              {puja?.name || pujaName}
+        {/* 4. About This Puja Card */}
+        <View style={styles.aboutCard}>
+          <View style={styles.aboutIconContainer}>
+            <Ionicons name="flower-outline" size={30} color="#C85A17" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <VText style={styles.aboutTitle}>
+              {isHi ? "इस पूजा के बारे में" : "About This Puja"}
             </VText>
-
-            <VText
-              variant="bodyMedium"
-              color="textMuted"
-              style={{ marginTop: spacing.xs, lineHeight: 22 }}
-            >
-              {puja?.description ||
-                (isHi
-                  ? "सत्यापित पुरोहितों द्वारा शास्त्रसम्मत वैदिक विधि-विधान से संपन्न पूजा।"
-                  : "Authentic Vedic puja performed by verified priests according to sacred Sanatan scriptures.")}
+            <VText style={styles.aboutDescription}>
+              {aboutDescription}
             </VText>
-          </VCard>
+          </View>
+        </View>
 
-          {/* Available Service Formats (Selection-Gated) */}
+        {/* 5. Benefits Section */}
+        <View style={styles.sectionHeaderRow}>
+          <VText style={styles.sectionTitle}>
+            {isHi ? "लाभ एवं फल" : "Benefits"}
+          </VText>
+        </View>
+        <View style={styles.benefitsRow}>
+          {benefitsList.map((item) => (
+            <View key={item.id} style={styles.benefitCard}>
+              <Ionicons name={item.icon as any} size={24} color="#C85A17" style={{ marginBottom: 6 }} />
+              <VText style={styles.benefitLabel}>{item.label}</VText>
+            </View>
+          ))}
+        </View>
+
+        {/* 6. Puja Includes Section */}
+        <View style={styles.sectionHeaderRow}>
+          <VText style={styles.sectionTitle}>
+            {isHi ? "पूजा में सम्मिलित" : "Puja Includes"}
+          </VText>
+        </View>
+        <View style={styles.includesCard}>
+          {pujaIncludesList.map((item, idx) => (
+            <View key={`include-${idx}`} style={[styles.includeItem, idx > 0 && { marginTop: 12 }]}>
+              <Ionicons name="checkmark" size={16} color="#059669" style={{ marginTop: 2 }} />
+              <VText style={styles.includeText}>{item}</VText>
+            </View>
+          ))}
+        </View>
+
+        {/* Available Service Formats (Selection-Gated) */}
+        <View style={{ paddingHorizontal: spacing.md, gap: spacing.md }}>
           <View>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
               <VText
@@ -536,59 +661,170 @@ export const PujaDetailScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  cityPill: {
+  headerRightActions: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderWidth: 1,
+    gap: 12,
   },
-  bannerContainer: {
-    width: "100%",
-    height: 180,
-    position: "relative",
-    backgroundColor: "#1E1B18",
+  headerIconButton: {
+    padding: 4,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  bannerImage: {
+  heroCardContainer: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 16,
+    height: 210,
+    borderRadius: 20,
+    overflow: "hidden",
+    backgroundColor: "#FAF5EF",
+  },
+  heroImage: {
     width: "100%",
     height: "100%",
   },
-  bannerFallback: {
+  heroFallback: {
     width: "100%",
     height: "100%",
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#FAF5EF",
   },
-  bannerScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 70,
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
+  titleContainer: {
+    paddingHorizontal: 16,
+    marginBottom: 14,
   },
-  bannerBadges: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 12,
+  pujaTitle: {
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#1E1B18",
+    lineHeight: 28,
+  },
+  pujaSubtitle: {
+    fontSize: 14,
+    color: "#564338",
+    fontWeight: "400",
+    marginTop: 3,
+  },
+  statStrip: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
+    marginHorizontal: 16,
+    marginBottom: 18,
+    paddingVertical: 2,
   },
-  categoryPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 9999,
+  statCol: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
   },
-  durationPill: {
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 9999,
+  statSingleText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#1E1B18",
+    marginLeft: 6,
   },
-  overviewCard: {
-    width: "100%",
+  statDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: "#EDE4D5",
+    marginHorizontal: 6,
+  },
+  statLabel: {
+    fontSize: 11,
+    color: "#7A6E65",
+    lineHeight: 14,
+  },
+  statValue: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#1E1B18",
+    lineHeight: 16,
+  },
+  aboutCard: {
+    marginHorizontal: 16,
+    marginBottom: 20,
+    padding: 16,
+    backgroundColor: "#FFF9F2",
+    borderWidth: 1,
+    borderColor: "#F3E8DB",
+    borderRadius: 16,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  aboutIconContainer: {
+    paddingTop: 2,
+  },
+  aboutTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E1B18",
+    marginBottom: 6,
+  },
+  aboutDescription: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: "#564338",
+    fontWeight: "400",
+  },
+  sectionHeaderRow: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E1B18",
+  },
+  benefitsRow: {
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginBottom: 20,
+    gap: 8,
+    justifyContent: "space-between",
+  },
+  benefitCard: {
+    flex: 1,
+    backgroundColor: "#FAF5EF",
+    borderWidth: 1,
+    borderColor: "#F3E8DB",
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 88,
+  },
+  benefitLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "600",
+    color: "#1E1B18",
+    textAlign: "center",
+  },
+  includesCard: {
+    marginHorizontal: 16,
+    marginBottom: 20,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#EDE4D5",
+    borderRadius: 16,
+    padding: 16,
+  },
+  includeItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  includeText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#1E1B18",
+    fontWeight: "500",
   },
   modeItem: {
     flexDirection: "row",

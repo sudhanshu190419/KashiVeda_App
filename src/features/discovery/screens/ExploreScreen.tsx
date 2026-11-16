@@ -25,9 +25,12 @@ import { CustomerStackParamList, CustomerTabParamList } from "../../../shared/ty
 import { usePujaCategories } from "../hooks/usePujaCategories.ts";
 import { usePujaList } from "../hooks/usePujaList.ts";
 import { usePanditDirectory } from "../hooks/usePanditDirectory.ts";
+import { useCustomerLocation } from "../../address/hooks/useCustomerLocation.ts";
+import { LocationSelectorModal } from "../../address/components/LocationSelectorModal.tsx";
 import { PujaCard } from "../components/PujaCard.tsx";
 import { PanditCard } from "../components/PanditCard.tsx";
 import { ServiceMode } from "../types/discovery.ts";
+import { sortPanditsCanonical } from "../utils/panditSorting.ts";
 
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
 type ExploreRouteProp = RouteProp<CustomerTabParamList, "Explore">;
@@ -80,14 +83,34 @@ export const ExploreScreen: React.FC = () => {
     limit: 50,
   });
 
-  // Pandits query
+  const [locationModalVisible, setLocationModalVisible] = useState<boolean>(false);
+
+  const {
+    currentAddress,
+    savedAddresses,
+    locationLabel,
+    coordinates: customerCoords,
+    city: customerCity,
+    loading: locationLoading,
+    requestCurrentLocation,
+    confirmAndSaveDetectedLocation,
+    selectSavedAddress,
+    saveManualAddress,
+    refreshLocation,
+  } = useCustomerLocation(isHi);
+
+  // Pandits query with customer location context, gated on address initialization
   const {
     pandits,
     loading: panditsLoading,
     refresh: refreshPandits,
   } = usePanditDirectory({
     serviceMode: selectedMode,
+    latitude: customerCoords?.latitude,
+    longitude: customerCoords?.longitude,
+    city: customerCity || undefined,
     limit: 50,
+    enabled: !locationLoading,
   });
 
   const handleRefresh = async () => {
@@ -112,13 +135,31 @@ export const ExploreScreen: React.FC = () => {
       );
     }
 
+    if (selectedCategoryId) {
+      const allowedPujaNames = pujas
+        .filter((p) => p.category_id === selectedCategoryId)
+        .map((p) => p.name.toLowerCase());
+      if (allowedPujaNames.length > 0) {
+        result = result.filter((p) =>
+          p.offering_names?.some((name) =>
+            allowedPujaNames.some(
+              (allowed) =>
+                name.toLowerCase().includes(allowed) || allowed.includes(name.toLowerCase())
+            )
+          )
+        );
+      }
+    }
+
     if (selectedSort === "rating") {
       result.sort((a, b) => (b.rating_avg || 0) - (a.rating_avg || 0));
     } else if (selectedSort === "experience") {
       result.sort((a, b) => (b.years_experience || 0) - (a.years_experience || 0));
+    } else if (selectedSort === "nearest") {
+      result = sortPanditsCanonical(result, customerCoords);
     }
     return result;
-  }, [pandits, panditSearch, selectedSort]);
+  }, [pandits, panditSearch, selectedCategoryId, pujas, selectedSort, customerCoords]);
 
   const serviceModes: { label: string; labelHi: string; value: ServiceMode | undefined }[] = [
     { label: "All Formats", labelHi: "समस्त पद्धतियां", value: undefined },
@@ -133,11 +174,12 @@ export const ExploreScreen: React.FC = () => {
       background="surfaceBase"
       testID="c-03-explore-screen"
     >
-      {/* Clean AppBar with zero eyebrows */}
+      {/* Clean AppBar with dynamic customer location badge */}
       <AppBar
         title="Pujas & Pandits"
         titleHi="पूजा एवं पुरोहित"
-        locationBadge={isHi ? "वाराणसी" : "Varanasi"}
+        locationBadge={locationLabel}
+        onLocationPress={() => setLocationModalVisible(true)}
         includeSafeArea={false}
       />
 
@@ -582,6 +624,18 @@ export const ExploreScreen: React.FC = () => {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      {/* Authoritative Customer Location Selector */}
+      <LocationSelectorModal
+        visible={locationModalVisible}
+        onClose={() => setLocationModalVisible(false)}
+        savedAddresses={savedAddresses}
+        currentAddress={currentAddress}
+        onSelectAddress={selectSavedAddress}
+        onRequestCurrentLocation={requestCurrentLocation}
+        onConfirmDetectedLocation={confirmAndSaveDetectedLocation}
+        onSaveManualAddress={saveManualAddress}
+      />
     </ScreenWrapper>
   );
 };

@@ -1,0 +1,3 @@
+BEGIN
+{"status": "refund_queued", "message": "Payment captured after checkout deadline expired. Full refund has been queued automatically.", "purpose": "booking_advance", "refund_id": "de21d1b6-3f05-4113-a6c7-9b92afab4c58", "booking_id": "f48fef13-f728-4bc7-9a32-ebb24c761a58", "refund_status": "requested", "booking_number": "_b2_adv_68_advance_vs_sweeper-BK", "amount_refunded": 2000.00, "payment_order_id": "0b96cc1e-76b0-4ac3-b141-ed80c564517e", "payment_transaction_id": "38c71cf7-8335-4c96-a606-e3d1c0477873"}
+COMMIT

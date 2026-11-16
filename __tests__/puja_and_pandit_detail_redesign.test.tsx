@@ -57,8 +57,17 @@ const mockModePrices = {
 };
 
 jest.mock("../src/features/discovery/hooks/usePujaDetail", () => ({
-  usePujaDetail: () => ({
-    puja: mockPujaData,
+  usePujaDetail: (id: string) => ({
+    puja:
+      id === "puja-griha-1"
+        ? {
+            ...mockPujaData,
+            id: "puja-griha-1",
+            name: "Griha Test",
+            description: null,
+            default_duration_minutes: 60,
+          }
+        : mockPujaData,
     samagriPackages: mockSamagriPackages,
     modePrices: mockModePrices,
     loading: false,
@@ -181,7 +190,7 @@ describe("Puja & Pandit Detail Screens Redesign", () => {
   });
 
   describe("1. PujaDetailScreen Redesign", () => {
-    it("renders hero banner image with category and duration overlays", async () => {
+    it("renders hero banner image, 3-stat strip, and sacred detail sections", async () => {
       mockRouteParams = { pujaId: "puja-rudra-1", pujaName: "Maha Rudrabhishek Puja" };
       let tree: any;
       await act(async () => {
@@ -190,12 +199,43 @@ describe("Puja & Pandit Detail Screens Redesign", () => {
 
       const text = extractText(tree.toJSON());
       expect(text).toContain("Maha Rudrabhishek Puja");
-      expect(text).toContain("VEDIC PUJA");
-      expect(text).toContain("Approx. 90 Mins");
+      expect(text).toContain("90 mins");
+      expect(text).toContain("Auspicious for");
+      expect(text).toContain("Experienced Pandits");
+      expect(text).toContain("About This Puja");
+      expect(text).toContain("Benefits");
+      expect(text).toContain("Puja Includes");
       // Check that image element exists
       const images = tree.root.findAllByType("Image");
       expect(images.length).toBeGreaterThan(0);
       expect(images[0].props.source.uri).toContain("images.unsplash.com");
+    });
+
+    it("renders Griha Test exactly matching reference screenshot layout", async () => {
+      mockRouteParams = { pujaId: "puja-griha-1", pujaName: "Griha Test" };
+      let tree: any;
+      await act(async () => {
+        tree = ReactTestRenderer.create(renderWithProviders(<PujaDetailScreen />));
+      });
+
+      const text = extractText(tree.toJSON());
+      expect(text).toContain("Griha Test");
+      expect(text).toContain("For peace and positivity in home");
+      expect(text).toContain("About This Puja");
+      expect(text).toContain("Benefits");
+      expect(text).toContain("Removes");
+      expect(text).toContain("Vastu Dosh");
+      expect(text).toContain("Brings Peace");
+      expect(text).toContain("& Harmony");
+      expect(text).toContain("Promotes");
+      expect(text).toContain("Good Health");
+      expect(text).toContain("Attracts");
+      expect(text).toContain("Prosperity");
+      expect(text).toContain("Puja Includes");
+      expect(text).toContain("Complete Vedic ritual by a qualified Pandit");
+      expect(text).toContain("All essential puja samagri and arrangements");
+      expect(text).toContain("Mantras and sankalp as per Vedic traditions");
+      expect(text).toContain("Select Service Format");
     });
 
     it("uses canonical Puja terminology with zero emojis", async () => {
@@ -266,7 +306,7 @@ describe("Puja & Pandit Detail Screens Redesign", () => {
   });
 
   describe("2. PanditDetailScreen Redesign", () => {
-    it("renders Scholar Hero Card with All-India coverage and credential strip", async () => {
+    it("renders Scholar Hero Card using only real profile fields", async () => {
       mockRouteParams = { panditId: "pandit-1", panditName: "Pt. Vidyadhar Shastri" };
       let tree: any;
       await act(async () => {
@@ -275,12 +315,12 @@ describe("Puja & Pandit Detail Screens Redesign", () => {
 
       const text = extractText(tree.toJSON());
       expect(text).toContain("Pt. Vidyadhar Shastri");
-      expect(text).toContain("New Delhi (NCR) • Pan-India");
-      expect(text).toContain("Experience");
+      expect(text).toContain("New Delhi (NCR)");
       expect(text).toContain("18 Years");
-      expect(text).toContain("Tradition");
       expect(text).toContain("Shukla Yajurveda");
-      expect(text).toContain("Completed");
+      // Fabricated coverage/experience defaults must not be rendered
+      expect(text).not.toContain("Pan-India");
+      expect(text).not.toContain("Completed");
     });
 
     it("uses canonical Puja naming with zero emojis", async () => {
@@ -346,6 +386,22 @@ describe("Puja & Pandit Detail Screens Redesign", () => {
       expect(text).toContain("875"); // 25% of 3500
       expect(text).toContain("75% Purnahuti Release");
       expect(text).toContain("Book Maha Rudrabhishek");
+    });
+
+    it("renders pujas offered mode pricing row with equal width columns and Home start-aligned under title and timing", async () => {
+      mockRouteParams = { panditId: "pandit-1" };
+      let tree: any;
+      await act(async () => {
+        tree = ReactTestRenderer.create(renderWithProviders(<PanditDetailScreen />));
+      });
+
+      const text = extractText(tree.toJSON());
+      expect(text).toContain("Maha Rudrabhishek");
+      expect(text).toContain("90");
+      expect(text).toContain("mins");
+      expect(text).toContain("Home");
+      expect(text).toContain("Temple");
+      expect(text).toContain("Online");
     });
   });
 });

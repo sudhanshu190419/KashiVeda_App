@@ -71,13 +71,13 @@ export interface PanditPujaOffering {
 
 export interface PanditSummary {
   id: string;
-  user_id: string;
+  user_id?: string;
   display_name: string;
   avatar_url: string | null;
   bio: string | null;
   years_experience: number | null;
   languages: string[] | null;
-  public_status: "available" | "unavailable" | "hidden";
+  public_status: "available" | "unavailable" | "currently_unavailable" | "hidden";
   rating_avg: number | null;
   rating_count: number;
   offering_names: string[] | null;
@@ -88,18 +88,31 @@ export interface PanditSummary {
   distance_km: number | null;
   kundli_enabled: boolean;
   kundli_price: number | null;
+  city?: string | null;
+  service_areas?: Array<{
+    id: string;
+    city: string;
+    state?: string | null;
+    pincode?: string | null;
+    radius_km?: number | null;
+  }>;
+  verification_status?: string;
+  service_radius_km?: number | null;
+  temples?: Array<{ temple_id: string; temple_name: string; city?: string }>;
 }
 
 export interface Review {
   id: string;
   booking_id?: string;
   customer_id?: string;
-  pandit_id: string;
+  pandit_id?: string;
   rating: number;
   comment: string | null;
   visibility_status: "published" | "hidden";
   created_at: string;
   reviewer_label?: string;
+  reviewer_name?: string;
+  customer_name?: string;
   service_mode?: ServiceMode;
   puja_name?: string;
 }

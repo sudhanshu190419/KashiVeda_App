@@ -14,6 +14,10 @@ import {
 import { colors, radius, spacing } from "../../../shared/theme/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { formatCurrency } from "../../../shared/utils/formatters.ts";
+import {
+  isPaymentOrderAmountChanged,
+  isPaymentOrderInProgress,
+} from "../../../shared/utils/paymentCheckout.ts";
 import { astrologyPaymentService } from "../services/astrologyPaymentService.ts";
 import { astrologyEventBus } from "../services/astrologyEventBus.ts";
 import { AstrologySubscription } from "../types/astrology.types.ts";
@@ -106,6 +110,24 @@ export const AstrologyPaymentScreen: React.FC = () => {
       }
     } catch (err: any) {
       if (!isMountedRef.current) return;
+
+      // The gateway-order step failed, so checkout never opened and nothing is retried
+      // automatically. Report these two 409 cases explicitly instead of as a generic failure.
+      if (isPaymentOrderAmountChanged(err)) {
+        setStep("failed");
+        setErrorMessage(
+          "The payable amount for this subscription has changed. Please reopen the payment screen to load the updated amount. Nothing has been charged."
+        );
+        return;
+      }
+
+      if (isPaymentOrderInProgress(err)) {
+        setStep("failed");
+        setErrorMessage(
+          "Your payment order is still being prepared. Please wait a moment, then retry payment."
+        );
+        return;
+      }
 
       const rawMsg = err?.message || "";
       if (

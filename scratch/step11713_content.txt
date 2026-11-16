@@ -1,0 +1,1168 @@
+# Production Incident Remediation Report: Booking Balance Payment Confirmation
+
+## 1. Exact Root Cause Analysis
+
+### Incident Summary
+- **Booking ID**: `9cccfcb2-0257-437e-a491-0089df7ebbcd`
+- **Booking Number**: `KV-BK-20261111-DB3798`
+- **Balance Payment Order ID**: `eea25555-b000-487a-8d39-f2c4c9fa297f`
+- **Amount**: ₹45,000.00 (`purpose = 'booking_balance'`, status: `pending`, `provider_order_id = 'order_Tyy7HKAmq6YZ2j'`)
+- **Initial Advance**: ₹5,100.00 (confirmed & captured)
+- **Symptom**: Repeated HTTP 500 errors returned to the `razorpay-webhook` edge function, with zero rows written to `public.payment_transactions`.
+
+### Technical Root Cause
+The deployed PostgreSQL function `public.confirm_booking_payment(uuid, text, numeric, text, jsonb)` (originating in Migration `062_pandit_controlled_booking_completion.sql`, lines 1109–1117) contained the following DML in its `booking_balance` branch:
+
+```sql
+UPDATE public.payment_orders
+SET status = 'paid'::public.payment_order_status,
+    updated_at = now()
+WHERE id = v_order.id;
+
+UPDATE public.bookings
+SET balance_amount = GREATEST(0.00, v_booking.balance_amount - p_verified_amount),
+    updated_at = now()
+WHERE id = v_booking.id;
+```
+
+The database schema strictly enforces financial allocation integrity via check constraint:
+```sql
+CONSTRAINT chk_bookings_amount_arithmetic CHECK (total_amount = advance_amount + balance_amount)
+```
+
+In the KashiVeda data architecture:
+- `bookings.total_amount` (₹50,100), `bookings.advance_amount` (₹5,100), and `bookings.balance_amount` (₹45,000) represent the **static contract financial allocation** established at booking creation.
+- When the balance payment of ₹45,000 was processed, the function mutated `balance_amount` to `0.00`.
+- PostgreSQL immediately evaluated `chk_bookings_amount_arithmetic`:
+  $$\text{total\_amount} (50,100) \neq \text{advance\_amount} (5,100) + \text{balance\_amount} (0.00)$$
+- This check constraint violation (`23514 check_violation`) caused PostgreSQL to **abort and roll back the entire transaction**. 
+- Because the transaction rolled back:
+  1. The `payment_transactions` record inserted earlier in the function was discarded.
+  2. `payment_orders.status` remained `pending` / `created`.
+  3. The `razorpay-webhook` received an unhandled 500 error from the RPC call.
+
+---
+
+## 2. New Migration Filename & Complete SQL
+
+**File**: [070_fix_booking_balance_payment_confirmation.sql](file:///C:/Projects/KashiVeda/supabase/migrations/070_fix_booking_balance_payment_confirmation.sql)
+
+```sql
+-- =============================================================================
+-- Migration: 070_fix_booking_balance_payment_confirmation.sql
+-- Description: Remediate PostgreSQL runtime failure in public.confirm_booking_payment()
+--              on booking_balance payment confirmation.
+--
+-- Incident:
+--   Booking KV-BK-20261111-DB3798 (9cccfcb2-0257-437e-a491-0089df7ebbcd)
+--   Payment Order: eea25555-b000-487a-8d39-f2c4c9fa297f (₹45,000 balance payment)
+--   Initial advance of ₹5,100 was confirmed. Balance payment produced HTTP 500
+--   from razorpay-webhook and no payment_transactions row was committed.
+--
+-- Root Cause:
+--   The deployed function in Migration 062 attempted to decrement
+--   bookings.balance_amount to zero upon balance payment confirmation:
+--     UPDATE public.bookings
+--     SET balance_amount = GREATEST(0.00, v_booking.balance_amount - p_verified_amount)
+--   This violated the database financial integrity invariant:
+--     chk_bookings_amount_arithmetic CHECK (total_amount = advance_amount + balance_amount)
+--   because total_amount (50,100) != advance_amount (5,100) + balance_amount (0.00).
+--   The constraint violation caused PostgreSQL to roll back the entire transaction,
+--   including the captured payment_transactions row and payment_orders status update.
+--
+-- Solution:
+--   bookings.balance_amount represents the static financial allocation agreed
+--   upon at booking creation. It must NEVER be decremented on balance payment.
+--   Authoritative real-time outstanding balance is calculated dynamically from
+--   captured payment transactions via public.calculate_booking_balance().
+--   This migration replaces confirm_booking_payment() to update bookings.updated_at
+--   without mutating balance_amount, preserving chk_bookings_amount_arithmetic.
+--
+-- Source of Truth: Migration 062 deployed definition.
+-- Signature: confirm_booking_payment(UUID, TEXT, NUMERIC, TEXT, JSONB) -> JSONB
+-- Permissions: Restricted strictly to service_role, postgres.
+-- NOTE: FORWARD-ONLY MIGRATION. DO NOT APPLY AUTOMATICALLY.
+-- =============================================================================
+
+CREATE OR REPLACE FUNCTION public.confirm_booking_payment(
+    p_payment_order_id UUID,
+    p_provider_payment_id TEXT,
+    p_verified_amount NUMERIC,
+    p_provider_signature TEXT DEFAULT NULL,
+    p_raw_response JSONB DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+    v_order RECORD;
+    v_booking RECORD;
+    v_pandit RECORD;
+    v_policy RECORD;
+    v_kundli RECORD;
+    v_subscription RECORD;
+    v_active_sub RECORD;
+    v_reschedule RECORD;
+    v_existing_tx RECORD;
+    v_existing_refund RECORD;
+    v_transaction_id UUID;
+    v_refund_id UUID;
+    v_result JSONB;
+    v_dow INTEGER;
+    v_start_time TIME;
+    v_end_time TIME;
+    v_starts_at TIMESTAMPTZ;
+    v_ends_at TIMESTAMPTZ;
+    v_gateway_event_at TIMESTAMPTZ := NULL;
+    v_effective_paid_at TIMESTAMPTZ;
+    v_effective_due_at TIMESTAMPTZ;
+    v_is_overdue BOOLEAN := false;
+    v_can_confirm BOOLEAN := false;
+    v_can_approve BOOLEAN := false;
+    v_is_timeout_recovery BOOLEAN := false;
+    v_is_subscription_cancelled BOOLEAN := false;
+BEGIN
+    -- 1. Input Validation: Verified captured amount is strictly required and positive
+    IF p_payment_order_id IS NULL OR p_provider_payment_id IS NULL OR p_verified_amount IS NULL THEN
+        RAISE EXCEPTION 'Payment order ID, provider payment ID, and verified captured amount are strictly required.';
+    END IF;
+
+    IF p_verified_amount <= 0 THEN
+        RAISE EXCEPTION 'Verified payment amount must be strictly greater than zero.';
+    END IF;
+
+    -- 2. Fetch & Lock Payment Order FOR UPDATE (Level 1 Lock in hierarchy)
+    SELECT * INTO v_order
+    FROM public.payment_orders
+    WHERE id = p_payment_order_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Payment order % not found.', p_payment_order_id;
+    END IF;
+
+    -- Strict Exact Amount Validation: Prevents both underpayments and overpayments
+    IF p_verified_amount != v_order.amount THEN
+        RAISE EXCEPTION 'Verified captured amount (%) does not match payment order obligation amount (%).',
+            p_verified_amount, v_order.amount;
+    END IF;
+
+    IF p_raw_response IS NOT NULL AND (p_raw_response->>'created_at') IS NOT NULL THEN
+        BEGIN
+            v_gateway_event_at := to_timestamp((p_raw_response->>'created_at')::double precision);
+        EXCEPTION WHEN OTHERS THEN
+            v_gateway_event_at := NULL;
+        END;
+    ELSE
+        v_gateway_event_at := NULL;
+    END IF;
+
+    -- Evaluate effective payment event time and authoritative deadline
+    v_effective_paid_at := COALESCE(v_gateway_event_at, now());
+    v_effective_due_at := COALESCE(v_order.due_at, v_order.created_at + interval '30 minutes');
+    v_is_overdue := (v_effective_paid_at > v_effective_due_at);
+
+    -- 3. AST-07 Lock Hierarchy: For subscription orders, acquire per-customer advisory lock
+    IF v_order.purpose = 'subscription' THEN
+        SELECT * INTO v_subscription
+        FROM public.astrology_subscriptions
+        WHERE id = v_order.subscription_id
+        FOR UPDATE;
+
+        IF FOUND THEN
+            IF v_subscription.status = 'cancelled' THEN
+                v_is_subscription_cancelled := true;
+            END IF;
+
+            IF v_subscription.customer_id IS NOT NULL THEN
+                PERFORM pg_advisory_xact_lock(
+                    hashtext('astrology_subscription_customer:' || v_subscription.customer_id::text)
+                );
+            END IF;
+        END IF;
+    END IF;
+
+    -- 4. Check for Existing Captured Transaction by Provider Payment ID
+    SELECT * INTO v_existing_tx
+    FROM public.payment_transactions
+    WHERE provider_payment_id = p_provider_payment_id;
+
+    -- Reject cross-order payment ID collision
+    IF v_existing_tx.id IS NOT NULL AND v_existing_tx.payment_order_id != p_payment_order_id THEN
+        RAISE EXCEPTION 'Provider payment ID % is already registered to a different payment order (%).',
+            p_provider_payment_id, v_existing_tx.payment_order_id;
+    END IF;
+
+    -- 5. Strict Idempotency Check: Already Paid Order
+    IF v_order.status = 'paid'::public.payment_order_status THEN
+        IF v_existing_tx.id IS NULL THEN
+            RAISE EXCEPTION 'Payment order is marked paid but no corresponding transaction exists for provider payment ID %.',
+                p_provider_payment_id;
+        END IF;
+
+        IF v_order.purpose IN ('booking_advance', 'booking_balance') AND v_order.booking_id IS NOT NULL THEN
+            SELECT * INTO v_booking FROM public.bookings WHERE id = v_order.booking_id;
+            RETURN jsonb_build_object(
+                'status', 'already_confirmed',
+                'purpose', v_order.purpose,
+                'payment_order_id', v_order.id,
+                'booking_id', v_booking.id,
+                'booking_number', v_booking.booking_number,
+                'payment_transaction_id', v_existing_tx.id,
+                'confirmed_at', COALESCE(v_booking.confirmed_at, v_existing_tx.paid_at)
+            );
+        ELSIF v_order.purpose = 'prepone_fee' AND v_order.booking_id IS NOT NULL THEN
+            SELECT * INTO v_booking FROM public.bookings WHERE id = v_order.booking_id;
+            SELECT * INTO v_reschedule 
+            FROM public.booking_reschedule_requests 
+            WHERE (payment_order_id = v_order.id
+                   OR (payment_order_id IS NULL AND booking_id = v_booking.id AND change_type = 'prepone' AND fee_amount = v_order.amount))
+            ORDER BY (payment_order_id = v_order.id) DESC, created_at DESC 
+            LIMIT 1;
+
+            RETURN jsonb_build_object(
+                'status', 'already_confirmed',
+                'purpose', 'prepone_fee',
+                'payment_order_id', v_order.id,
+                'booking_id', v_booking.id,
+                'booking_number', v_booking.booking_number,
+                'reschedule_request_id', v_reschedule.id,
+                'reschedule_status', COALESCE(v_reschedule.status::text, 'unknown'),
+                'payment_transaction_id', v_existing_tx.id,
+                'paid_at', v_existing_tx.paid_at
+            );
+        ELSIF v_order.purpose = 'kundli' AND v_order.kundli_order_id IS NOT NULL THEN
+            SELECT * INTO v_kundli FROM public.kundli_orders WHERE id = v_order.kundli_order_id;
+            RETURN jsonb_build_object(
+                'status', 'already_confirmed',
+                'purpose', 'kundli',
+                'payment_order_id', v_order.id,
+                'kundli_order_id', v_kundli.id,
+                'order_number', v_kundli.order_number,
+                'payment_transaction_id', v_existing_tx.id,
+                'paid_at', v_existing_tx.paid_at
+            );
+        ELSIF v_order.purpose = 'subscription' AND v_order.subscription_id IS NOT NULL THEN
+            SELECT * INTO v_subscription FROM public.astrology_subscriptions WHERE id = v_order.subscription_id;
+            RETURN jsonb_build_object(
+                'status', 'already_confirmed',
+                'purpose', 'subscription',
+                'payment_order_id', v_order.id,
+                'subscription_id', v_subscription.id,
+                'subscription_status', v_subscription.status,
+                'payment_transaction_id', v_existing_tx.id,
+                'starts_at', v_subscription.starts_at,
+                'ends_at', v_subscription.ends_at
+            );
+        ELSE
+            RETURN jsonb_build_object(
+                'status', 'already_confirmed',
+                'purpose', v_order.purpose,
+                'payment_order_id', v_order.id,
+                'payment_transaction_id', v_existing_tx.id,
+                'paid_at', v_existing_tx.paid_at
+            );
+        END IF;
+    END IF;
+
+    -- 6. Strict Idempotency Check: Existing Transaction on Non-Paid Order
+    IF v_existing_tx.id IS NOT NULL THEN
+        IF v_order.purpose IN ('booking_advance', 'booking_balance') AND v_order.booking_id IS NOT NULL THEN
+            SELECT * INTO v_booking FROM public.bookings WHERE id = v_order.booking_id;
+            IF v_booking.status = 'confirmed'::public.booking_status THEN
+                UPDATE public.payment_orders
+                SET status = 'paid'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                RETURN jsonb_build_object(
+                    'status', 'already_confirmed',
+                    'purpose', v_order.purpose,
+                    'payment_order_id', v_order.id,
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'payment_transaction_id', v_existing_tx.id,
+                    'confirmed_at', v_booking.confirmed_at
+                );
+            END IF;
+        END IF;
+
+        SELECT * INTO v_existing_refund
+        FROM public.refunds
+        WHERE payment_transaction_id = v_existing_tx.id
+        ORDER BY created_at DESC
+        LIMIT 1;
+
+        IF v_existing_refund.id IS NOT NULL THEN
+            IF v_existing_refund.status IN ('requested'::public.refund_status, 'processing'::public.refund_status, 'processed'::public.refund_status) THEN
+                RETURN jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', v_order.purpose,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_existing_tx.id,
+                    'refund_id', v_existing_refund.id,
+                    'refund_status', v_existing_refund.status,
+                    'amount_refunded', v_existing_refund.amount,
+                    'is_idempotent', true,
+                    'message', 'Payment already processed and refund is active on this transaction.'
+                );
+            ELSE
+                UPDATE public.refunds
+                SET status = 'requested'::public.refund_status,
+                    reason = 'Retry refund for previously failed refund obligation on expired or cancelled order.',
+                    updated_at = now()
+                WHERE id = v_existing_refund.id;
+
+                v_refund_id := v_existing_refund.id;
+
+                RETURN jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', v_order.purpose,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_existing_tx.id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', v_existing_refund.amount,
+                    'is_retry', true,
+                    'message', 'Re-queued existing refund record for retry on expired or cancelled order.'
+                );
+            END IF;
+        ELSE
+            IF v_is_overdue OR v_order.status = 'cancelled'::public.payment_order_status OR v_order.purpose NOT IN ('booking_advance', 'prepone_fee') THEN
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_existing_tx.id,
+                    NULL,
+                    p_verified_amount,
+                    CASE
+                        WHEN v_order.purpose = 'subscription' AND (v_order.status = 'cancelled' OR v_is_subscription_cancelled)
+                            THEN 'Payment captured after subscription cancellation'
+                        WHEN v_is_overdue THEN 'Late payment on expired order: automatic full refund queued.'
+                        ELSE 'Payment captured on cancelled order: automatic full refund queued.'
+                    END,
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                IF v_order.status != 'cancelled'::public.payment_order_status THEN
+                    UPDATE public.payment_orders
+                    SET status = 'expired'::public.payment_order_status,
+                        updated_at = now()
+                    WHERE id = v_order.id;
+                END IF;
+
+                RETURN jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', v_order.purpose,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_existing_tx.id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'message', 'Payment was captured but obligation could not be fulfilled. Full refund queued.'
+                );
+            END IF;
+        END IF;
+
+        v_transaction_id := v_existing_tx.id;
+    ELSE
+        -- 7. Insert Payment Transaction Record (Captured)
+        INSERT INTO public.payment_transactions (
+            payment_order_id,
+            provider_payment_id,
+            provider_signature,
+            amount,
+            status,
+            paid_at,
+            raw_response
+        ) VALUES (
+            p_payment_order_id,
+            p_provider_payment_id,
+            p_provider_signature,
+            p_verified_amount,
+            'captured'::public.payment_transaction_status,
+            v_effective_paid_at,
+            p_raw_response
+        ) RETURNING id INTO v_transaction_id;
+    END IF;
+
+    -- 8. Route Execution by Payment Order Purpose
+    CASE v_order.purpose
+
+        -- ------------------------------------------------------------
+        -- A. booking_advance: Confirms and locks ritual appointment
+        -- ------------------------------------------------------------
+        WHEN 'booking_advance' THEN
+            IF v_order.booking_id IS NULL THEN
+                RAISE EXCEPTION 'Payment order with purpose booking_advance must have an associated booking_id.';
+            END IF;
+
+            SELECT * INTO v_booking
+            FROM public.bookings
+            WHERE id = v_order.booking_id
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Booking % not found.', v_order.booking_id;
+            END IF;
+
+            SELECT * INTO v_pandit
+            FROM public.pandit_profiles
+            WHERE id = v_booking.pandit_id
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Pandit profile % not found.', v_booking.pandit_id;
+            END IF;
+
+            SELECT * INTO v_policy
+            FROM public.pandit_cancellation_policies
+            WHERE pandit_id = v_pandit.id;
+
+            IF v_booking.status = 'confirmed'::public.booking_status THEN
+                UPDATE public.payment_orders
+                SET status = 'paid'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                RETURN jsonb_build_object(
+                    'status', 'already_confirmed',
+                    'purpose', 'booking_advance',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'payment_transaction_id', v_transaction_id,
+                    'confirmed_at', v_booking.confirmed_at
+                );
+            END IF;
+
+            IF v_booking.status NOT IN ('payment_pending'::public.booking_status, 'cancelled'::public.booking_status) THEN
+                RAISE EXCEPTION 'Booking % is not in a confirmable state (current status: %).',
+                    v_booking.id, v_booking.status;
+            END IF;
+
+            IF (v_booking.status = 'payment_pending'::public.booking_status AND NOT v_is_overdue) THEN
+                v_can_confirm := true;
+            ELSIF (v_is_overdue OR v_booking.status = 'cancelled'::public.booking_status) THEN
+                v_dow := EXTRACT(DOW FROM v_booking.scheduled_start_at)::INTEGER;
+                v_start_time := (v_booking.scheduled_start_at AT TIME ZONE 'Asia/Kolkata')::TIME;
+                v_end_time := (v_booking.scheduled_end_at AT TIME ZONE 'Asia/Kolkata')::TIME;
+
+                IF EXISTS (
+                    SELECT 1
+                    FROM public.pandit_availability_schedules pas
+                    WHERE pas.pandit_id = v_pandit.id
+                      AND pas.day_of_week = v_dow
+                      AND pas.is_available = true
+                      AND pas.start_time <= v_start_time
+                      AND pas.end_time >= v_end_time
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM public.pandit_unavailability_slots pus
+                    WHERE pus.pandit_id = v_pandit.id
+                      AND pus.starts_at < v_booking.scheduled_end_at
+                      AND pus.ends_at > v_booking.scheduled_start_at
+                )
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM public.bookings b
+                    WHERE b.pandit_id = v_pandit.id
+                      AND b.id != v_booking.id
+                      AND (
+                          b.status IN ('confirmed', 'upcoming', 'in_progress', 'rescheduled')
+                          OR (
+                              b.status = 'payment_pending'
+                              AND EXISTS (
+                                  SELECT 1 FROM public.payment_orders po
+                                  WHERE po.booking_id = b.id
+                                    AND po.purpose = 'booking_advance'
+                                    AND po.status IN ('created', 'pending')
+                                    AND COALESCE(po.due_at, po.created_at + interval '30 minutes') > now()
+                              )
+                          )
+                      )
+                      AND b.scheduled_start_at < v_booking.scheduled_end_at
+                      AND b.scheduled_end_at > v_booking.scheduled_start_at
+                ) THEN
+                    v_can_confirm := true;
+                    IF v_booking.status = 'cancelled'::public.booking_status THEN
+                        v_is_timeout_recovery := true;
+                    END IF;
+                END IF;
+            END IF;
+
+            IF v_can_confirm THEN
+                UPDATE public.payment_orders
+                SET status = 'paid'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                UPDATE public.bookings
+                SET status = 'confirmed'::public.booking_status,
+                    confirmed_at = now(),
+                    cancellation_reason = NULL,
+                    cancelled_at = NULL,
+                    updated_at = now()
+                WHERE id = v_booking.id;
+
+                v_result := jsonb_build_object(
+                    'status', 'confirmed',
+                    'purpose', 'booking_advance',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'amount_paid', p_verified_amount,
+                    'payment_transaction_id', v_transaction_id,
+                    'is_timeout_recovery', v_is_timeout_recovery,
+                    'confirmed_at', now()
+                );
+            ELSE
+                IF v_order.status != 'cancelled'::public.payment_order_status THEN
+                    UPDATE public.payment_orders
+                    SET status = 'expired'::public.payment_order_status,
+                        updated_at = now()
+                    WHERE id = v_order.id;
+                END IF;
+
+                IF v_booking.status = 'payment_pending'::public.booking_status THEN
+                    UPDATE public.bookings
+                    SET status = 'cancelled'::public.booking_status,
+                        cancellation_reason = CASE
+                            WHEN v_is_overdue THEN 'payment_timeout'
+                            ELSE 'booking_conflict'
+                        END,
+                        cancelled_at = now(),
+                        updated_at = now()
+                    WHERE id = v_booking.id;
+                END IF;
+
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_transaction_id,
+                    NULL,
+                    p_verified_amount,
+                    CASE
+                        WHEN v_is_overdue THEN 'Advance payment received past deadline and slot conflict exists: automatic full refund queued.'
+                        ELSE 'Slot was booked by another devotee before advance payment: automatic full refund queued.'
+                    END,
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                v_result := jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', 'booking_advance',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_transaction_id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'reason', CASE WHEN v_is_overdue THEN 'timeout_conflict' ELSE 'slot_conflict' END,
+                    'message', 'Slot conflict detected. Advance payment queued for full refund.'
+                );
+            END IF;
+
+        -- ------------------------------------------------------------
+        -- B. booking_balance: Settles remaining dakshina balance
+        -- ------------------------------------------------------------
+        WHEN 'booking_balance' THEN
+            IF v_order.booking_id IS NULL THEN
+                RAISE EXCEPTION 'Payment order with purpose booking_balance must have an associated booking_id.';
+            END IF;
+
+            SELECT * INTO v_booking
+            FROM public.bookings
+            WHERE id = v_order.booking_id
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Booking % not found.', v_order.booking_id;
+            END IF;
+
+            -- If the booking was cancelled before this balance payment was confirmed,
+            -- queue an automatic full refund so customer funds are never orphaned.
+            IF v_booking.status = 'cancelled'::public.booking_status THEN
+                UPDATE public.payment_orders
+                SET status = 'cancelled'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_transaction_id,
+                    NULL,
+                    p_verified_amount,
+                    'Booking was already cancelled when balance payment arrived: automatic full refund queued.',
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                RETURN jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', 'booking_balance',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_transaction_id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'message', 'Booking was cancelled. Balance payment has been queued for automatic refund.'
+                );
+            END IF;
+
+            -- If the booking was already completed by the pandit,
+            -- queue an automatic full refund because balance had already been cleared.
+            IF v_booking.status = 'completed'::public.booking_status THEN
+                UPDATE public.payment_orders
+                SET status = 'cancelled'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_transaction_id,
+                    NULL,
+                    p_verified_amount,
+                    'Booking was already completed when balance payment arrived: automatic full refund queued.',
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                RETURN jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', 'booking_balance',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_transaction_id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'message', 'Booking is already completed. Balance payment has been queued for automatic refund.'
+                );
+            END IF;
+
+            IF v_booking.status NOT IN ('confirmed', 'upcoming', 'in_progress', 'rescheduled') THEN
+                RAISE EXCEPTION 'Booking must be in confirmed/active state to pay balance (current state: %).', v_booking.status;
+            END IF;
+
+            -- Mark payment order paid without mutating original booking allocation
+            UPDATE public.payment_orders
+            SET status = 'paid'::public.payment_order_status,
+                updated_at = now()
+            WHERE id = v_order.id;
+
+            -- balance_amount is the original booking allocation.
+            -- Do not modify it after a balance payment to preserve chk_bookings_amount_arithmetic.
+            UPDATE public.bookings
+            SET updated_at = now()
+            WHERE id = v_booking.id;
+
+            v_result := jsonb_build_object(
+                'status', 'balance_paid',
+                'purpose', 'booking_balance',
+                'booking_id', v_booking.id,
+                'booking_number', v_booking.booking_number,
+                'amount_paid', p_verified_amount,
+                'payment_transaction_id', v_transaction_id,
+                'paid_at', now()
+            );
+
+        -- ------------------------------------------------------------
+        -- C. prepone_fee: Confirms administrative reschedule fee
+        -- ------------------------------------------------------------
+        WHEN 'prepone_fee' THEN
+            IF v_order.booking_id IS NULL THEN
+                RAISE EXCEPTION 'Payment order with purpose prepone_fee must have an associated booking_id.';
+            END IF;
+
+            SELECT * INTO v_booking
+            FROM public.bookings
+            WHERE id = v_order.booking_id
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Booking % not found.', v_order.booking_id;
+            END IF;
+
+            SELECT * INTO v_reschedule
+            FROM public.booking_reschedule_requests
+            WHERE (payment_order_id = v_order.id
+                   OR (payment_order_id IS NULL AND booking_id = v_booking.id AND change_type = 'prepone' AND fee_amount = p_verified_amount))
+            ORDER BY (payment_order_id = v_order.id) DESC, created_at DESC
+            LIMIT 1
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'No matching prepone reschedule request found for payment order %.', v_order.id;
+            END IF;
+
+            IF v_reschedule.status != 'requested'::public.reschedule_request_status THEN
+                RAISE EXCEPTION 'Reschedule request is not in requested status (current status: %).', v_reschedule.status;
+            END IF;
+
+            SELECT * INTO v_pandit
+            FROM public.pandit_profiles
+            WHERE id = v_booking.pandit_id
+            FOR UPDATE;
+
+            v_dow := EXTRACT(DOW FROM v_reschedule.requested_start_at)::INTEGER;
+            v_start_time := (v_reschedule.requested_start_at AT TIME ZONE 'Asia/Kolkata')::TIME;
+            v_end_time := (v_reschedule.requested_end_at AT TIME ZONE 'Asia/Kolkata')::TIME;
+
+            IF EXISTS (
+                SELECT 1
+                FROM public.pandit_availability_schedules pas
+                WHERE pas.pandit_id = v_pandit.id
+                  AND pas.day_of_week = v_dow
+                  AND pas.is_available = true
+                  AND pas.start_time <= v_start_time
+                  AND pas.end_time >= v_end_time
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM public.pandit_unavailability_slots pus
+                WHERE pus.pandit_id = v_pandit.id
+                  AND pus.starts_at < v_reschedule.requested_end_at
+                  AND pus.ends_at > v_reschedule.requested_start_at
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM public.bookings b
+                WHERE b.pandit_id = v_pandit.id
+                  AND b.id != v_booking.id
+                  AND (
+                      b.status IN ('confirmed', 'upcoming', 'in_progress', 'rescheduled')
+                      OR (
+                          b.status = 'payment_pending'
+                          AND EXISTS (
+                              SELECT 1 FROM public.payment_orders po
+                              WHERE po.booking_id = b.id
+                                AND po.purpose = 'booking_advance'
+                                AND po.status IN ('created', 'pending')
+                                AND COALESCE(po.due_at, po.created_at + interval '30 minutes') > now()
+                          )
+                      )
+                  )
+                  AND b.scheduled_start_at < v_reschedule.requested_end_at
+                  AND b.scheduled_end_at > v_reschedule.requested_start_at
+            ) THEN
+                v_can_approve := true;
+            END IF;
+
+            IF v_can_approve THEN
+                UPDATE public.payment_orders
+                SET status = 'paid'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                UPDATE public.booking_reschedule_requests
+                SET status = 'approved'::public.reschedule_request_status,
+                    fee_paid = true,
+                    payment_order_id = v_order.id,
+                    updated_at = now()
+                WHERE id = v_reschedule.id;
+
+                UPDATE public.bookings
+                SET scheduled_start_at = v_reschedule.requested_start_at,
+                    scheduled_end_at = v_reschedule.requested_end_at,
+                    reschedule_count = v_booking.reschedule_count + 1,
+                    status = 'confirmed'::public.booking_status,
+                    updated_at = now()
+                WHERE id = v_booking.id;
+
+                v_result := jsonb_build_object(
+                    'status', 'fee_paid',
+                    'purpose', 'prepone_fee',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'reschedule_request_id', v_reschedule.id,
+                    'fee_amount', p_verified_amount,
+                    'payment_transaction_id', v_transaction_id,
+                    'paid_at', now()
+                );
+            ELSE
+                UPDATE public.payment_orders
+                SET status = 'expired'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                UPDATE public.booking_reschedule_requests
+                SET status = 'rejected'::public.reschedule_request_status,
+                    rejection_reason = 'Slot unavailable or pandit schedule conflict detected during confirmation.',
+                    updated_at = now()
+                WHERE id = v_reschedule.id;
+
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_transaction_id,
+                    NULL,
+                    p_verified_amount,
+                    'Prepone fee refund: Pandit schedule conflict detected during fee confirmation.',
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                v_result := jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', 'prepone_fee',
+                    'booking_id', v_booking.id,
+                    'booking_number', v_booking.booking_number,
+                    'reschedule_request_id', v_reschedule.id,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_transaction_id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'message', 'Slot conflict detected. Prepone fee queued for full refund.'
+                );
+            END IF;
+
+        -- ------------------------------------------------------------
+        -- D. kundli: Confirms Kundli order payment
+        -- ------------------------------------------------------------
+        WHEN 'kundli' THEN
+            IF v_order.kundli_order_id IS NULL THEN
+                RAISE EXCEPTION 'Payment order with purpose kundli must have an associated kundli_order_id.';
+            END IF;
+
+            SELECT * INTO v_kundli
+            FROM public.kundli_orders
+            WHERE id = v_order.kundli_order_id
+            FOR UPDATE;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Kundli order % not found.', v_order.kundli_order_id;
+            END IF;
+
+            IF v_kundli.status != 'payment_pending' THEN
+                RAISE EXCEPTION 'Kundli order is not in payment_pending state (current state: %).', v_kundli.status;
+            END IF;
+
+            UPDATE public.payment_orders
+            SET status = 'paid'::public.payment_order_status,
+                updated_at = now()
+            WHERE id = v_order.id;
+
+            UPDATE public.kundli_orders
+            SET status = 'paid'::public.kundli_order_status,
+                updated_at = now()
+            WHERE id = v_kundli.id;
+
+            v_result := jsonb_build_object(
+                'status', 'paid',
+                'purpose', 'kundli',
+                'kundli_order_id', v_kundli.id,
+                'order_number', v_kundli.order_number,
+                'amount_paid', p_verified_amount,
+                'payment_transaction_id', v_transaction_id,
+                'paid_at', now()
+            );
+
+        -- ------------------------------------------------------------
+        -- E. subscription: Confirms astrology subscription
+        -- ------------------------------------------------------------
+        WHEN 'subscription' THEN
+            IF v_order.subscription_id IS NULL THEN
+                RAISE EXCEPTION 'Payment order with purpose subscription must have an associated subscription_id.';
+            END IF;
+
+            IF v_order.status = 'cancelled' OR v_is_subscription_cancelled THEN
+                INSERT INTO public.refunds (
+                    payment_transaction_id,
+                    booking_cancellation_id,
+                    amount,
+                    reason,
+                    status
+                ) VALUES (
+                    v_transaction_id,
+                    NULL,
+                    p_verified_amount,
+                    'Payment captured after subscription cancellation',
+                    'requested'::public.refund_status
+                ) RETURNING id INTO v_refund_id;
+
+                v_result := jsonb_build_object(
+                    'status', 'refund_queued',
+                    'purpose', 'subscription',
+                    'subscription_id', v_subscription.id,
+                    'subscription_status', v_subscription.status,
+                    'payment_order_id', v_order.id,
+                    'payment_transaction_id', v_transaction_id,
+                    'refund_id', v_refund_id,
+                    'refund_status', 'requested',
+                    'amount_refunded', p_verified_amount,
+                    'message', 'Payment captured after subscription was cancelled. Refund has been queued automatically.'
+                );
+            ELSE
+                IF v_subscription.status != 'pending_payment' THEN
+                    RAISE EXCEPTION 'Subscription is not in pending_payment state (current state: %).', v_subscription.status;
+                END IF;
+
+                IF v_order.duration_days IS NULL OR v_order.duration_days <= 0 THEN
+                    RAISE EXCEPTION 'Payment order % is missing authoritative duration_days snapshot.', v_order.id;
+                END IF;
+
+                SELECT * INTO v_active_sub
+                FROM public.astrology_subscriptions
+                WHERE customer_id = v_subscription.customer_id
+                  AND id != v_subscription.id
+                  AND status = 'active'
+                  AND ends_at > now()
+                ORDER BY ends_at DESC
+                LIMIT 1;
+
+                IF FOUND THEN
+                    v_starts_at := v_active_sub.ends_at;
+                ELSE
+                    v_starts_at := now();
+                END IF;
+
+                v_ends_at := v_starts_at + (v_order.duration_days || ' days')::interval;
+
+                UPDATE public.payment_orders
+                SET status = 'paid'::public.payment_order_status,
+                    updated_at = now()
+                WHERE id = v_order.id;
+
+                UPDATE public.astrology_subscriptions
+                SET status = 'active',
+                    starts_at = v_starts_at,
+                    ends_at = v_ends_at,
+                    updated_at = now()
+                WHERE id = v_subscription.id;
+
+                v_result := jsonb_build_object(
+                    'status', 'active',
+                    'purpose', 'subscription',
+                    'subscription_id', v_subscription.id,
+                    'customer_id', v_subscription.customer_id,
+                    'amount_paid', p_verified_amount,
+                    'duration_days', v_order.duration_days,
+                    'starts_at', v_starts_at,
+                    'ends_at', v_ends_at,
+                    'payment_transaction_id', v_transaction_id,
+                    'paid_at', now()
+                );
+            END IF;
+
+        ELSE
+            RAISE EXCEPTION 'Unsupported or unhandled payment order purpose: "%". This purpose is not routed for automated fulfillment via confirm_booking_payment.', v_order.purpose
+                USING ERRCODE = '22000';
+    END CASE;
+
+    RETURN v_result;
+END;
+$$;
+
+COMMENT ON FUNCTION public.confirm_booking_payment(UUID, TEXT, NUMERIC, TEXT, JSONB) IS
+    'Confirms gateway payment capture across booking_advance, booking_balance, prepone_fee, kundli, and subscription obligations. Preserves static booking financial allocations (total_amount = advance_amount + balance_amount) and relies on calculate_booking_balance() for live balance reconciliation.';
+
+REVOKE ALL ON FUNCTION public.confirm_booking_payment(
+    UUID, TEXT, NUMERIC, TEXT, JSONB
+) FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION public.confirm_booking_payment(
+    UUID, TEXT, NUMERIC, TEXT, JSONB
+) TO service_role, postgres;
+```
+
+---
+
+## 3. Exact Code Difference in `booking_balance` Branch
+
+```diff
+--- Migration 062 (Deployed source of truth)
++++ Migration 070 (Remediation)
+@@ -557,15 +557,16 @@
+                 RAISE EXCEPTION 'Booking must be in confirmed/active state to pay balance (current state: %).', v_booking.status;
+             END IF;
+ 
+-            -- Mark payment order paid and update bookings balance_amount
++            -- Mark payment order paid without mutating original booking allocation
+             UPDATE public.payment_orders
+             SET status = 'paid'::public.payment_order_status,
+                 updated_at = now()
+             WHERE id = v_order.id;
+ 
++            -- balance_amount is the original booking allocation.
++            -- Do not modify it after a balance payment to preserve chk_bookings_amount_arithmetic.
+             UPDATE public.bookings
+-            SET balance_amount = GREATEST(0.00, v_booking.balance_amount - p_verified_amount),
+-                updated_at = now()
++            SET updated_at = now()
+             WHERE id = v_booking.id;
+ 
+             v_result := jsonb_build_object(
+```
+
+---
+
+## 4. Confirmation of Balance Allocation Invariants
+
+| Attribute | Prior Value | Value After Balance Payment | Status |
+| :--- | :--- | :--- | :--- |
+| `bookings.total_amount` | ₹50,100.00 | ₹50,100.00 | **Unchanged** |
+| `bookings.advance_amount` | ₹5,100.00 | ₹5,100.00 | **Unchanged** |
+| `bookings.balance_amount` | ₹45,000.00 | ₹45,000.00 | **Unchanged** |
+| `chk_bookings_amount_arithmetic` | $50100 = 5100 + 45000$ | $50100 = 5100 + 45000$ | **Satisfied** |
+| Dynamic `calculate_booking_balance()` | ₹45,000.00 | **₹0.00** | **Authoritative Settlement** |
+
+`bookings.balance_amount` is preserved as the contract allocation amount, completely preventing check constraint violations.
+
+---
+
+## 5. Automated Tests & Execution Results
+
+### A. Jest Unit & Invariant Test Suite
+Executed: `npx jest __tests__/booking_balance_payment_confirmation.test.ts`
+- **Result**: **19 / 19 tests passed** (0 failures).
+- **Coverage**:
+  1. Migration 070 function signature, `search_path = public, extensions`, `SECURITY DEFINER`.
+  2. Strict permission enforcement (`REVOKE` from `PUBLIC, anon, authenticated`; `GRANT` to `service_role, postgres`).
+  3. Non-mutation of `bookings.balance_amount` and updating `payment_orders.status = 'paid'`.
+  4. Automatic full refund routing for cancelled and completed bookings.
+  5. Preservation of `booking_advance`, `prepone_fee`, `kundli`, and `subscription` branches.
+  6. Idempotency checks and cross-order payment ID collision prevention.
+  7. Mathematical simulation of constraint violation under 062 and resolution under 070.
+  8. Frontend service and screen balance resolution verification.
+
+### B. Related Test Suites
+Executed: `npx jest __tests__/temple_specific_pricing_corrections.test.ts __tests__/pandit_temple_specific_pricing.test.tsx __tests__/pandit_mode_specific_pricing.test.ts`
+- **Result**: **77 / 77 tests passed** across all 3 suites.
+
+### C. SQL Integration Test Suite
+File: [booking_balance_payment_confirmation_test.sql](file:///C:/Projects/KashiVeda/supabase/tests/booking_balance_payment_confirmation_test.sql)
+- Encapsulated entirely in an atomic transaction: `BEGIN; ... ROLLBACK;`.
+- Tested Scenarios:
+  - **Scenario A**: Confirms balance payment of ₹45,000 against ₹50,100 total (₹5,100 advance). Verifies `payment_orders` status becomes `paid`, `payment_transactions` status becomes `captured`, `bookings.balance_amount` remains `45000.00`, and `calculate_booking_balance()` returns `outstanding_balance = 0.00`.
+  - **Scenario B**: Duplicate webhook replay returns `already_confirmed` without creating duplicate transaction rows.
+  - **Scenario C**: Strict amount validation rejects underpayment (₹40,000) and overpayment (₹50,000).
+  - **Scenario D**: Balance payment for cancelled booking transitions order to `cancelled` and queues automatic refund (`requested`).
+  - **Scenario E**: Balance payment for completed booking transitions order to `cancelled` and queues automatic refund (`requested`).
+  - **Scenario F**: Preserves `booking_advance` transition from `payment_pending` to `confirmed` and enforces cross-order provider ID uniqueness.
+
+---
+
+## 6. Verification of All Other Payment Branches
+
+All non-balance branches in `confirm_booking_payment` are verbatim matches to the deployed Migration 062 source of truth:
+- **`booking_advance`**:
+  - Validates active booking window and acquires `FOR UPDATE` locks on `bookings` and `pandit_profiles`.
+  - Handles payment deadline timeout recovery and slot conflict detection.
+  - Queues automatic full refund if a conflict occurred or if the booking was already cancelled.
+  - Transitions booking to `confirmed` upon successful on-time capture.
+- **`prepone_fee`**:
+  - Validates matching `booking_reschedule_requests` record.
+  - Checks pandit availability schedule and conflict-free calendar.
+  - Approves reschedule request, marks fee paid, increments `reschedule_count`, and updates appointment start/end timestamps.
+- **`kundli`**:
+  - Resolves `kundli_orders` record.
+  - Updates `kundli_orders.status = 'paid'`.
+- **`subscription`**:
+  - Uses AST-07 transaction-level advisory locking (`pg_advisory_xact_lock`) by customer ID to avoid race conditions.
+  - Chains end dates from existing active subscriptions.
+  - Queues automatic refund under AST-P02 if subscription was already cancelled.
+- **Security & Permissions**:
+  - `REVOKE ALL ON FUNCTION public.confirm_booking_payment(...) FROM PUBLIC, anon, authenticated;`
+  - `GRANT EXECUTE ON FUNCTION public.confirm_booking_payment(...) TO service_role, postgres;`
+
+---
+
+## 7. Razorpay Payment Recovery Instructions
+
+Because PostgreSQL rolled back the entire transaction during the incident:
+- No row exists in `public.payment_transactions` for `order_Tyy7HKAmq6YZ2j`.
+- `public.payment_orders` (`eea25555-b000-487a-8d39-f2c4c9fa297f`) remains in `pending`/`created` status.
+- **Funds were successfully charged and captured at Razorpay. Do NOT collect funds from the customer again.**
+
+### Recovery Procedure:
+1. **Apply Migration 070**:
+   Apply `supabase/migrations/070_fix_booking_balance_payment_confirmation.sql` to the production database via Supabase Dashboard SQL Editor or deployment pipeline.
+2. **Verify Captured Status at Razorpay**:
+   In the Razorpay Dashboard, search for Order `order_Tyy7HKAmq6YZ2j` and confirm the payment is in `captured` state (note the `pay_...` payment ID).
+3. **Replay Webhook via Razorpay Dashboard**:
+   - Navigate to **Razorpay Dashboard > Settings > Webhooks**.
+   - Open webhook logs for the payment event corresponding to `order_Tyy7HKAmq6YZ2j`.
+   - Click **Resend Webhook**.
+   - Verify HTTP status **200 OK** is returned.
+4. **Alternative Direct Re-invocation (Service Role)**:
+   If Razorpay webhook replay is unavailable, call the RPC once using the Supabase Service Role key with the actual captured payment ID:
+   ```sql
+   SELECT public.confirm_booking_payment(
+       'eea25555-b000-487a-8d39-f2c4c9fa297f'::UUID,
+       '<ACTUAL_RAZORPAY_PAYMENT_ID>',
+       45000.00,
+       NULL,
+       '{"order_id": "order_Tyy7HKAmq6YZ2j", "status": "captured"}'::JSONB
+   );
+   ```
+
+---
+
+## 8. Customer & Pandit UI Verification
+
+### Devotee App (`BookingDetailsScreen.tsx`)
+- Fetches booking details via `bookingService.getBookingById(bookingId)`, which calls `supabase.rpc('calculate_booking_balance', { p_booking_id: bookingId })`.
+- Reads `currentOutstandingBalance = booking.outstanding_balance ?? booking.balance_amount`.
+- Once balance payment is confirmed:
+  - `calculate_booking_balance` returns `outstanding_balance = 0.00`.
+  - `isBalancePayable` evaluates to `false`, hiding the "Pay Remaining Balance" button and deadline warning box.
+  - The green "Paid in Full" status banner appears.
+
+### Pandit App (`PanditBookingDetailsScreen.tsx`)
+- Fetches booking details via `panditService.getBookingById(bookingId)`, which calls `supabase.rpc('calculate_booking_balance', { p_booking_id: bookingId })`.
+- Reads `currentOutstandingBalance = booking.outstanding_balance ?? (booking.balance_amount ?? 0)`.
+- Defines `hasOutstandingBalance = currentOutstandingBalance > 0`.
+- **Completion Guard**:
+  ```typescript
+  const handlePressComplete = () => {
+    if (hasOutstandingBalance) {
+      Alert.alert(
+        "Settlement Required",
+        `This ritual cannot be marked completed because the devotee still has an unsettled balance of ${formatCurrency(currentOutstandingBalance)}...`
+      );
+      return;
+    }
+    setConfirmModalVisible(true);
+  };
+  ```
+- An explicit button **"🔄 Refresh Payment Status"** is present on the screen, allowing the Pandit to immediately refresh the live ledger via `calculate_booking_balance`.
+- Once the webhook is confirmed and the transaction recorded, `outstanding_balance` becomes `0`, the completion guard passes, and the Pandit can mark the ritual completed.
+- Backend enforcement in `mark_booking_completed` RPC also validates `(v_balance->>'outstanding_balance')::NUMERIC <= 0.00`, ensuring end-to-end consistency.
+
+---
+
+## 9. Historical Allocation Integrity Confirmation
+
+The historical booking record for `KV-BK-20261111-DB3798` (`9cccfcb2-0257-437e-a491-0089df7ebbcd`) maintains:
+- `total_amount = 50100.00`
+- `advance_amount = 5100.00`
+- `balance_amount = 45000.00`
+
+No historical records, initial allocations, or database check constraints have been modified or weakened.

@@ -28,6 +28,8 @@ export interface AppBarProps {
   showBrandGlyph?: boolean;
   /** Geographic location badge (e.g., 'वाराणसी / Varanasi') */
   locationBadge?: string;
+  /** Optional handler when location badge is pressed */
+  onLocationPress?: () => void;
   /** Whether to show a share button */
   showShareButton?: boolean;
   /** Share button press handler */
@@ -40,6 +42,8 @@ export interface AppBarProps {
   style?: StyleProp<ViewStyle>;
   /** Accessibility / test identifier */
   testID?: string;
+  /** Optional theme variant: 'default' | 'light' | 'transparent' */
+  variant?: 'default' | 'light' | 'transparent';
 }
 
 /**
@@ -60,10 +64,12 @@ export const AppBar: React.FC<AppBarProps> = ({
   onBackPress,
   showBrandGlyph = false,
   locationBadge,
+  onLocationPress,
   showShareButton = false,
   onSharePress,
   rightComponent,
   includeSafeArea = false,
+  variant = 'default',
   style,
   testID = 'app-bar',
 }) => {
@@ -71,6 +77,7 @@ export const AppBar: React.FC<AppBarProps> = ({
   const { language, toggleLanguage, t } = useLanguage();
   const insets = useSafeAreaInsets();
 
+  const isLight = variant === 'light' || variant === 'transparent';
   const containerPaddingTop = includeSafeArea ? insets.top : 0;
 
   // True language switch: render one script, never both side by side.
@@ -82,13 +89,13 @@ export const AppBar: React.FC<AppBarProps> = ({
       style={[
         styles.container,
         {
-          backgroundColor: colors.surfaceCard,
-          borderBottomColor: colors.borderDefault,
-          borderBottomWidth: 1,
+          backgroundColor: isLight ? 'transparent' : colors.surfaceCard,
+          borderBottomColor: isLight ? 'transparent' : colors.borderDefault,
+          borderBottomWidth: isLight ? 0 : 1,
           paddingTop: containerPaddingTop,
           paddingHorizontal: spacing.md,
         },
-        elevation.elevation1,
+        isLight ? null : elevation.elevation1,
         style,
       ]}
       testID={testID}
@@ -109,7 +116,7 @@ export const AppBar: React.FC<AppBarProps> = ({
               <Ionicons
                 name="arrow-back"
                 size={22}
-                color={colors.textPrimary}
+                color={isLight ? '#FFFFFF' : colors.textPrimary}
               />
             </Pressable>
           ) : showBrandGlyph ? (
@@ -125,7 +132,10 @@ export const AppBar: React.FC<AppBarProps> = ({
             style={[
               styles.titleText,
               {
-                color: colors.textPrimary,
+                color: isLight ? '#FFFFFF' : colors.textPrimary,
+                textShadowColor: isLight ? 'rgba(0, 0, 0, 0.75)' : undefined,
+                textShadowOffset: isLight ? { width: 0, height: 1 } : undefined,
+                textShadowRadius: isLight ? 3 : undefined,
                 fontFamily: titleHasDevanagari
                   ? 'NotoSansDevanagari-Bold'
                   : typography.titleMedium.fontFamily,
@@ -140,18 +150,28 @@ export const AppBar: React.FC<AppBarProps> = ({
           </Text>
 
           {locationBadge ? (
-            <View style={styles.locationRow}>
+            <Pressable
+              onPress={onLocationPress}
+              disabled={!onLocationPress}
+              style={styles.locationRow}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityRole={onLocationPress ? "button" : undefined}
+              accessibilityLabel={locationBadge}
+            >
               <Ionicons
                 name="location-sharp"
                 size={11}
-                color={colors.brandPrimary}
+                color={isLight ? '#F59E0B' : colors.brandPrimary}
                 style={{ marginRight: spacing.xxs }}
               />
               <Text
                 style={[
                   styles.locationText,
                   {
-                    color: colors.brandPrimary,
+                    color: isLight ? '#F59E0B' : colors.brandPrimary,
+                    textShadowColor: isLight ? 'rgba(0, 0, 0, 0.6)' : undefined,
+                    textShadowOffset: isLight ? { width: 0, height: 1 } : undefined,
+                    textShadowRadius: isLight ? 2 : undefined,
                     fontFamily: typography.caption.fontFamily,
                     fontSize: typography.caption.fontSize,
                     lineHeight: typography.caption.lineHeight,
@@ -161,13 +181,21 @@ export const AppBar: React.FC<AppBarProps> = ({
               >
                 {locationBadge}
               </Text>
-            </View>
+              {onLocationPress ? (
+                <Ionicons
+                  name="chevron-down"
+                  size={10}
+                  color={isLight ? '#F59E0B' : colors.brandPrimary}
+                  style={{ marginLeft: 2 }}
+                />
+              ) : null}
+            </Pressable>
           ) : subtitle ? (
             <Text
               style={[
                 styles.subtitleText,
                 {
-                  color: colors.textMuted,
+                  color: isLight ? '#E5E7EB' : colors.textMuted,
                   fontFamily: typography.caption.fontFamily,
                   fontSize: typography.caption.fontSize,
                 },
@@ -192,8 +220,8 @@ export const AppBar: React.FC<AppBarProps> = ({
                 style={[
                   styles.langToggleBtn,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.borderAccent,
+                    backgroundColor: isLight ? 'rgba(255, 255, 255, 0.2)' : colors.surfaceSubtle,
+                    borderColor: isLight ? 'rgba(255, 255, 255, 0.4)' : colors.borderAccent,
                     borderRadius: radii.full,
                   },
                 ]}
@@ -204,7 +232,7 @@ export const AppBar: React.FC<AppBarProps> = ({
                   style={[
                     styles.langText,
                     {
-                      color: colors.brandPrimary,
+                      color: isLight ? '#FFFFFF' : colors.brandPrimary,
                       fontFamily: 'NotoSansDevanagari-SemiBold',
                       fontSize: 12,
                       lineHeight: getDevanagariLineHeight(12),
@@ -227,7 +255,7 @@ export const AppBar: React.FC<AppBarProps> = ({
                   <Ionicons
                     name="share-social-outline"
                     size={20}
-                    color={colors.textPrimary}
+                    color={isLight ? '#FFFFFF' : colors.textPrimary}
                   />
                 </Pressable>
               ) : null}

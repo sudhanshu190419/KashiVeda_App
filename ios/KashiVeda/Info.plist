@@ -35,7 +35,11 @@
 		<true/>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string></string>
+	<string>KashiVeda requires location access to find nearby temples and verify Pandit availability.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>KashiVeda requires camera access to participate in live Online Puja rituals.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>KashiVeda requires microphone access for two-way audio communication with the Pandit during the ritual.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>

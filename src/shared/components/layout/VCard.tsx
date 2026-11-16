@@ -88,7 +88,7 @@ export const VCard: React.FC<VCardProps> = ({
     return (
       <Pressable
         onPress={onPress}
-        style={({ pressed }) => [{ opacity: pressed ? 0.88 : 1 }]}
+        style={({ pressed }) => [{ opacity: pressed ? 0.88 : 1, width: '100%' }]}
         hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         accessibilityRole="button"
       >

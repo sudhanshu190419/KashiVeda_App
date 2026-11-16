@@ -403,22 +403,36 @@ export const panditService = {
     }
 
     const balanceData = balanceResult?.data;
-    const outstandingBalance =
-      balanceData?.outstanding_balance !== undefined && balanceData?.outstanding_balance !== null
-        ? Number(balanceData.outstanding_balance)
-        : Number(booking.balance_amount ?? 0);
-    const totalPaid =
-      balanceData?.total_paid !== undefined && balanceData?.total_paid !== null
-        ? Number(balanceData.total_paid)
-        : Number(booking.advance_amount ?? 0);
-    const netPaid =
-      balanceData?.net_paid !== undefined && balanceData?.net_paid !== null
-        ? Number(balanceData.net_paid)
-        : totalPaid;
-    const totalRefunded =
-      balanceData?.total_refunded !== undefined && balanceData?.total_refunded !== null
-        ? Number(balanceData.total_refunded)
-        : 0;
+    const balanceError = balanceResult?.error;
+    // calculate_booking_balance() is the only authority on how much money has actually
+    // been received. A failed call, a missing payload or a malformed value is UNKNOWN:
+    // never fall back to the static creation-time allocation (balance_amount, which is
+    // never decremented by later payments) and never coerce an unparseable value to 0.
+    const parseFiniteAmount = (value: unknown): number | null => {
+      if (typeof value === "number") {
+        return Number.isFinite(value) ? value : null;
+      }
+      if (typeof value === "string" && value.trim() !== "") {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
+    };
+
+    const parsedOutstanding = balanceError
+      ? null
+      : parseFiniteAmount(balanceData?.outstanding_balance);
+    const outstandingBalance = parsedOutstanding;
+    const balanceVerified = parsedOutstanding !== null;
+    // The static advance_amount is an obligation, not a received payment. Without a
+    // verified balance, payments are reported as unknown (null), never as zero.
+    const totalPaid = balanceVerified ? parseFiniteAmount(balanceData?.total_paid) : null;
+    const netPaid = balanceVerified
+      ? parseFiniteAmount(balanceData?.net_paid) ?? totalPaid
+      : null;
+    const totalRefunded = balanceVerified
+      ? parseFiniteAmount(balanceData?.total_refunded)
+      : null;
 
     return {
       ...(booking as unknown as PanditBookingItem),
@@ -429,6 +443,10 @@ export const panditService = {
       total_paid: totalPaid,
       net_paid: netPaid,
       total_refunded: totalRefunded,
+      balance_verified: balanceVerified,
+      balance_error: balanceVerified
+        ? null
+        : balanceError?.message || "Booking balance could not be verified.",
     };
   },
 

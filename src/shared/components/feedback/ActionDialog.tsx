@@ -87,7 +87,6 @@ export const ActionDialog: React.FC<ActionDialogProps> = ({
       animationType="fade"
       onRequestClose={onClose}
       accessibilityViewIsModal={true}
-      accessibilityRole="alertdialog"
     >
       <View style={styles.overlayContainer}>
         {/* Backdrop Press Dismiss */}
@@ -110,7 +109,6 @@ export const ActionDialog: React.FC<ActionDialogProps> = ({
             },
             style,
           ]}
-          accessibilityRole="alertdialog"
           accessibilityLabel={resolvedTitle}
         >
           {/* Header Row with Icon & 48dp Close Button */}

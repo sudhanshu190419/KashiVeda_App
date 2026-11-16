@@ -1,0 +1,4 @@
+BEGIN
+SET
+ERROR:  Booking cannot be cancelled in its current state (cancelled).
+CONTEXT:  PL/pgSQL function cancel_booking_and_calculate_refund(uuid,text) line 42 at RAISE

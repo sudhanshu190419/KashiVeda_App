@@ -1,5 +1,5 @@
 // src/features/booking/screens/BookingWizardScreen.tsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View } from "react-native";
 import { RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -37,7 +37,14 @@ import {
 } from "../components/index.ts";
 import { useBookingFlow } from "../hooks/useBookingFlow.ts";
 import { bookingService } from "../services/bookingService.ts";
-import { PrasadItem } from "../types/booking.types.ts";
+import { CustomerAddress, PrasadItem } from "../types/booking.types.ts";
+import {
+  generateHomePujaTraceId,
+  logHomePujaTrace,
+  maskPincode,
+  roundCoord,
+  shortenId,
+} from "../utils/homePujaTrace.ts";
 
 type BookingWizardRouteProp = RouteProp<CustomerStackParamList, "BookingWizard">;
 type CustomerNavigationProp = NativeStackNavigationProp<CustomerStackParamList>;
@@ -47,7 +54,7 @@ type WizardStepKey = "mode" | "location" | "temple" | "pandit" | "slot" | "samag
 export const BookingWizardScreen: React.FC = () => {
   const navigation = useNavigation<CustomerNavigationProp>();
   const route = useRoute<BookingWizardRouteProp>();
-  const { pujaId, panditId, serviceMode: routeMode } = route.params || {};
+  const { pujaId, panditId, serviceMode: routeMode, templeId, templeName } = route.params || {};
 
   const { colors, spacing, radii } = useTheme();
   const { language, pick } = useLanguage();
@@ -60,6 +67,7 @@ export const BookingWizardScreen: React.FC = () => {
   const [loadingPandits, setLoadingPandits] = useState<boolean>(false);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [initialError, setInitialError] = useState<string | null>(null);
+  const prevAddressRef = useRef<CustomerAddress | null>(null);
 
   const booking = useBookingFlow({
     initialMode: routeMode,
@@ -121,11 +129,31 @@ export const BookingWizardScreen: React.FC = () => {
           const resolvedMode =
             routeMode && pujaRes.puja.allowed_modes?.includes(routeMode)
               ? routeMode
+              : templeId && pujaRes.puja.allowed_modes?.includes("temple")
+              ? "temple"
               : pujaRes.puja.allowed_modes && pujaRes.puja.allowed_modes.length > 0
               ? pujaRes.puja.allowed_modes[0]
               : "home";
 
           setServiceMode(resolvedMode);
+
+          // If templeId was passed from Temple discovery, pre-fetch and set selected temple
+          if (templeId) {
+            try {
+              const templeData = await bookingService.fetchTempleById(templeId);
+              if (templeData && isMounted) {
+                setSelectedTemple(templeData);
+              }
+            } catch {
+              if (isMounted) {
+                setSelectedTemple({
+                  id: templeId,
+                  name: templeName || "Temple Sanctum",
+                  is_active: true,
+                });
+              }
+            }
+          }
 
           if (resolvedMode !== "remote" && pujaRes.samagriPackages.length > 0) {
             setSelectedPackage(pujaRes.samagriPackages[0]);
@@ -154,22 +182,94 @@ export const BookingWizardScreen: React.FC = () => {
 
   // Dynamically load eligible Pandits based on active format and selected temple/location
   useEffect(() => {
-    if (!pujaId) return;
+    const traceId = generateHomePujaTraceId();
+
+    if (
+      prevAddressRef.current?.id !== selectedAddress?.id ||
+      prevAddressRef.current?.latitude !== selectedAddress?.latitude ||
+      prevAddressRef.current?.longitude !== selectedAddress?.longitude
+    ) {
+      logHomePujaTrace("STATE_TRANSITION_SELECTED_ADDRESS_CHANGED", {
+        traceId,
+        previousAddressId: shortenId(prevAddressRef.current?.id),
+        currentAddressId: shortenId(selectedAddress?.id),
+        previousCity: prevAddressRef.current?.city || "none",
+        currentCity: selectedAddress?.city || "none",
+        previousPincode: maskPincode(prevAddressRef.current?.pincode),
+        currentPincode: maskPincode(selectedAddress?.pincode),
+        previousLatitude: roundCoord(prevAddressRef.current?.latitude),
+        currentLatitude: roundCoord(selectedAddress?.latitude),
+        previousLongitude: roundCoord(prevAddressRef.current?.longitude),
+        currentLongitude: roundCoord(selectedAddress?.longitude),
+      });
+      prevAddressRef.current = selectedAddress;
+    }
+
+    if (!pujaId) {
+      logHomePujaTrace("BLOCKED_MISSING_PUJA", {
+        traceId,
+        serviceMode: serviceMode || "none",
+      });
+      return;
+    }
     let isMounted = true;
 
-    // Home service discovery strictly requires validated coordinates from the selected address
-    if (serviceMode === "home" && (!selectedAddress?.latitude || !selectedAddress?.longitude)) {
-      setPanditsList([]);
-      setLoadingPandits(false);
-      return;
+    // Home service discovery validation
+    if (serviceMode === "home") {
+      if (!selectedAddress) {
+        logHomePujaTrace("BLOCKED_MISSING_ADDRESS", {
+          traceId,
+          serviceMode: "home",
+          pujaServiceId: shortenId(pujaId),
+          reason: "No address selected in wizard state",
+        });
+        setPanditsList([]);
+        setLoadingPandits(false);
+        return;
+      }
+
+      if (selectedAddress.latitude == null || selectedAddress.longitude == null) {
+        logHomePujaTrace("BLOCKED_MISSING_COORDINATES", {
+          traceId,
+          serviceMode: "home",
+          pujaServiceId: shortenId(pujaId),
+          selectedAddressId: shortenId(selectedAddress.id),
+          city: selectedAddress.city,
+          pincode: maskPincode(selectedAddress.pincode),
+          latitude: roundCoord(selectedAddress.latitude),
+          longitude: roundCoord(selectedAddress.longitude),
+          reason: "Coordinates are null or missing on selected address",
+        });
+        setPanditsList([]);
+        setLoadingPandits(false);
+        return;
+      }
     }
 
     // Temple service discovery requires a confirmed temple
     if (serviceMode === "temple" && !selectedTemple?.id) {
+      logHomePujaTrace("BLOCKED_TEMPLE_MISSING", {
+        traceId,
+        serviceMode: "temple",
+        pujaServiceId: shortenId(pujaId),
+        reason: "No temple confirmed for temple mode discovery",
+      });
       setPanditsList([]);
       setLoadingPandits(false);
       return;
     }
+
+    logHomePujaTrace("DISCOVERY_STARTED", {
+      traceId,
+      serviceMode,
+      pujaServiceId: shortenId(pujaId),
+      selectedAddressId: shortenId(selectedAddress?.id),
+      city: selectedAddress?.city || "none",
+      pincode: maskPincode(selectedAddress?.pincode),
+      latitude: roundCoord(selectedAddress?.latitude),
+      longitude: roundCoord(selectedAddress?.longitude),
+      selectedTempleId: shortenId(selectedTemple?.id),
+    });
 
     setLoadingPandits(true);
 
@@ -179,17 +279,45 @@ export const BookingWizardScreen: React.FC = () => {
           pujaServiceId: pujaId,
           serviceMode,
           limit: 30,
+          traceId,
         };
 
         if (serviceMode === "temple" && selectedTemple?.id) {
           options.templeId = selectedTemple.id;
-        } else if (serviceMode === "home" && selectedAddress?.latitude && selectedAddress?.longitude) {
-          options.latitude = selectedAddress.latitude;
-          options.longitude = selectedAddress.longitude;
+        } else if (serviceMode === "home" && selectedAddress) {
+          if (selectedAddress.latitude != null && selectedAddress.longitude != null) {
+            options.latitude = selectedAddress.latitude;
+            options.longitude = selectedAddress.longitude;
+          }
+          if (selectedAddress.city) {
+            options.city = selectedAddress.city;
+          }
+          if (selectedAddress.pincode) {
+            options.pincode = selectedAddress.pincode;
+          }
         }
+
+        logHomePujaTrace("FETCH_PANDITS_CALL_OPTIONS", {
+          traceId,
+          serviceMode: options.serviceMode,
+          latitude: roundCoord(options.latitude),
+          longitude: roundCoord(options.longitude),
+          city: options.city || "none",
+          pincode: maskPincode(options.pincode),
+          pujaServiceId: shortenId(options.pujaServiceId),
+          limit: options.limit,
+        });
 
         const res = await discoveryService.fetchPandits(options);
         if (isMounted) {
+          logHomePujaTrace("FETCH_PANDITS_RESULT_IN_WIZARD", {
+            traceId,
+            serviceMode,
+            count: res.length,
+            panditIds: res.map((p) => shortenId(p.id)),
+            cities: res.map((p) => p.city || "null"),
+            names: res.map((p) => p.display_name),
+          });
           setPanditsList(res);
 
           // If panditId was passed in route parameters and exists in filtered results, select it
@@ -200,7 +328,11 @@ export const BookingWizardScreen: React.FC = () => {
             }
           }
         }
-      } catch (err) {
+      } catch (err: any) {
+        logHomePujaTrace("FETCH_PANDITS_ERROR_IN_WIZARD", {
+          traceId,
+          errorMessage: err?.message || String(err),
+        });
         console.warn("Failed to load filtered pandits:", err);
       } finally {
         if (isMounted) {
@@ -214,7 +346,19 @@ export const BookingWizardScreen: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [pujaId, serviceMode, selectedTemple?.id, selectedAddress?.latitude, selectedAddress?.longitude, panditId, setSelectedPandit, selectedPandit]);
+  }, [
+    pujaId,
+    serviceMode,
+    selectedTemple?.id,
+    selectedAddress?.id,
+    selectedAddress?.latitude,
+    selectedAddress?.longitude,
+    selectedAddress?.city,
+    selectedAddress?.pincode,
+    panditId,
+    setSelectedPandit,
+    selectedPandit,
+  ]);
 
   const isRemote = serviceMode === "remote";
   const isTemple = serviceMode === "temple";
@@ -225,11 +369,14 @@ export const BookingWizardScreen: React.FC = () => {
     if (routeMode && puja.allowed_modes?.includes(routeMode)) {
       return true;
     }
+    if (templeId && puja.allowed_modes?.includes("temple")) {
+      return true;
+    }
     if (puja.allowed_modes && puja.allowed_modes.length === 1) {
       return true;
     }
     return false;
-  }, [puja, routeMode]);
+  }, [puja, routeMode, templeId]);
 
   const steps: WizardStepKey[] = useMemo(() => {
     const list: WizardStepKey[] = [];
@@ -239,12 +386,16 @@ export const BookingWizardScreen: React.FC = () => {
     if (serviceMode === "home") {
       list.push("location", "pandit", "slot", "samagri", "review");
     } else if (serviceMode === "temple") {
-      list.push("temple", "pandit", "slot", "samagri", "review");
+      // If temple was pre-selected from navigation (e.g. from Temple Discovery), skip temple selection step
+      if (!templeId) {
+        list.push("temple");
+      }
+      list.push("pandit", "slot", "samagri", "review");
     } else if (serviceMode === "remote") {
       list.push("pandit", "slot", "review");
     }
     return list;
-  }, [hasPreselectedMode, serviceMode]);
+  }, [hasPreselectedMode, serviceMode, templeId]);
 
   const totalSteps = steps.length;
   const currentStepKey: WizardStepKey = steps[currentStep - 1] || "review";
@@ -477,7 +628,18 @@ export const BookingWizardScreen: React.FC = () => {
           <BookingLocationSelector
             serviceMode="home"
             selectedAddress={selectedAddress}
-            onSelectAddress={(addr) => setSelectedAddress(addr)}
+            onSelectAddress={(addr) => {
+              logHomePujaTrace("WIZARD_RECEIVED_ON_SELECT_ADDRESS", {
+                previousAddressId: shortenId(selectedAddress?.id),
+                newAddressId: shortenId(addr?.id),
+                city: addr?.city,
+                pincode: maskPincode(addr?.pincode),
+                latitude: roundCoord(addr?.latitude),
+                longitude: roundCoord(addr?.longitude),
+                isDefault: addr?.is_default,
+              });
+              setSelectedAddress(addr);
+            }}
             selectedTemple={null}
             onSelectTemple={() => {}}
           />
@@ -501,7 +663,7 @@ export const BookingWizardScreen: React.FC = () => {
       {currentStepKey === "pandit" && (
         <View style={styles.stepContent}>
           <VText variant="headlineMedium" color="textPrimary" style={styles.sectionTitle}>
-            Choose Verified Pandit Ji
+            Choose Verified Acharya
           </VText>
           <VText variant="caption" color="textMuted" style={styles.sectionSubtitle}>
             {isTemple
@@ -526,6 +688,11 @@ export const BookingWizardScreen: React.FC = () => {
               <VText variant="caption" color="textMuted" align="center">
                 {isTemple
                   ? `There are currently no approved priests offering ${puja.name} at ${selectedTemple?.name || "this temple"}. Please select another temple or try Home/Remote format.`
+                  : isHome && (!selectedAddress?.latitude || !selectedAddress?.longitude)
+                  ? pick(
+                      "चयनित पते के लिए सटीक भौगोलिक निर्देशांक उपलब्ध नहीं हैं। गृह पूजा के लिए पंडित जी के 25 किमी सेवा दायरे की पुष्टि हेतु कृपया पते को पूर्ण विवरण या पिनकोड सहित पुनः दर्ज करें।",
+                      "Geographical coordinates could not be resolved for this address. Home Puja strictly requires a verified location within the Pandit Ji's 25 km service radius. Please update this address with a specific street and pincode."
+                    )
                   : `No priests currently cover this location for ${puja.name}. Please try another address or format.`}
               </VText>
             </VCard>

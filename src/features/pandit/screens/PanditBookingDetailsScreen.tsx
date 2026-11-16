@@ -33,12 +33,14 @@ export const PanditBookingDetailsScreen: React.FC = () => {
   const {
     booking,
     loading,
+    refreshing,
     error,
     completing,
     completeError,
     loadingToken,
     tokenError,
     refresh,
+    refreshAfterMutation,
     completeRitual,
     fetchLiveRoomToken,
   } = usePanditBookingDetail(bookingId);
@@ -87,7 +89,9 @@ export const PanditBookingDetailsScreen: React.FC = () => {
         "Ritual Cancelled",
         "The booking has been cancelled and a 100% refund has been queued for the devotee."
       );
-      refresh();
+      // The cancellation just committed: guarantee the reload sees it even if a detail
+      // fetch was already in flight when the mutation landed.
+      refreshAfterMutation();
     } catch (err: any) {
       Alert.alert("Cancellation Notice", err?.message || "Failed to cancel ritual.");
     } finally {
@@ -106,7 +110,9 @@ export const PanditBookingDetailsScreen: React.FC = () => {
     );
   }
 
-  if (error || !booking) {
+  // Only a genuinely missing booking may take over the screen. A failed refresh keeps the
+  // already-loaded details visible and surfaces a non-blocking retry banner instead.
+  if (!booking) {
     return (
       <ScreenContainer padded style={{ backgroundColor: themeColors.surfaceBase }}>
         <Header title="Ritual Details" onBack={() => navigation.goBack()} />
@@ -134,6 +140,8 @@ export const PanditBookingDetailsScreen: React.FC = () => {
           token: creds.token,
           serverUrl: creds.server_url,
           pujaName: booking.puja_service?.name || "Vedic Ritual",
+          scheduledEndAt: creds.scheduled_end_at || booking.scheduled_end_at,
+          cutoffAt: creds.cutoff_at,
         });
       }
     } catch (err: any) {
@@ -141,24 +149,41 @@ export const PanditBookingDetailsScreen: React.FC = () => {
     }
   };
 
-  const currentOutstandingBalance =
-    booking?.outstanding_balance !== undefined
-      ? booking.outstanding_balance
-      : (booking?.balance_amount ?? 0);
+  // Only the authoritative calculate_booking_balance() result may be shown. The static
+  // balance_amount is the creation-time allocation and is never decremented when the
+  // devotee pays, so it must never stand in for the outstanding balance. A missing,
+  // failed or malformed RPC result is UNKNOWN (null) — never zero.
+  const rawOutstanding = booking?.outstanding_balance;
+  const isBalanceVerified =
+    !booking?.balance_error &&
+    rawOutstanding !== undefined &&
+    rawOutstanding !== null &&
+    Number.isFinite(Number(rawOutstanding));
+  const currentOutstandingBalance = isBalanceVerified ? Number(rawOutstanding) : null;
   const currentTotalPaid =
-    booking?.total_paid !== undefined
-      ? booking.total_paid
-      : currentOutstandingBalance === 0
-      ? (booking?.total_amount ?? 0)
-      : (booking?.advance_amount ?? 0);
-  const hasOutstandingBalance = currentOutstandingBalance > 0;
+    isBalanceVerified &&
+    booking?.total_paid !== undefined &&
+    booking?.total_paid !== null &&
+    Number.isFinite(Number(booking.total_paid))
+      ? Number(booking.total_paid)
+      : null;
+  const hasOutstandingBalance =
+    currentOutstandingBalance !== null && currentOutstandingBalance > 0;
+  const canSubmitCompletion = isBalanceVerified && !hasOutstandingBalance;
 
   const handlePressComplete = () => {
+    if (!isBalanceVerified) {
+      Alert.alert(
+        "Balance Not Verified",
+        "The devotee's payment status could not be verified, so this ritual cannot be marked completed yet. Check your connection and tap 'Refresh Payment Status'."
+      );
+      return;
+    }
     if (hasOutstandingBalance) {
       Alert.alert(
         "Settlement Required",
         `This ritual cannot be marked completed because the devotee still has an unsettled balance of ${formatCurrency(
-          currentOutstandingBalance
+          currentOutstandingBalance ?? 0
         )}. Please ask the devotee to settle the balance via their app, and tap 'Refresh Payment Status' once received.`
       );
       return;
@@ -179,6 +204,25 @@ export const PanditBookingDetailsScreen: React.FC = () => {
     }
   };
 
+  const refreshStatusButton = (
+    <TouchableOpacity
+      onPress={refresh}
+      disabled={loading || refreshing}
+      style={styles.refreshStatusBtn}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel="Refresh Payment Status"
+    >
+      {refreshing ? (
+        <ActivityIndicator size="small" color={colors.primary} />
+      ) : (
+        <Text variant="captionMedium" color={colors.primary}>
+          🔄 Refresh Payment Status
+        </Text>
+      )}
+    </TouchableOpacity>
+  );
+
   return (
     <ScreenContainer scrollable padded style={{ backgroundColor: themeColors.surfaceBase }}>
       <Header
@@ -186,6 +230,41 @@ export const PanditBookingDetailsScreen: React.FC = () => {
         subtitle={booking.booking_number}
         onBack={() => navigation.goBack()}
       />
+
+      {error ? (
+        <View
+          style={[
+            styles.refreshErrorBanner,
+            {
+              backgroundColor: isDark ? "rgba(239, 68, 68, 0.15)" : "#fef2f2",
+              borderColor: isDark ? "rgba(239, 68, 68, 0.35)" : "#fecaca",
+            },
+          ]}
+        >
+          <Text variant="captionMedium" color={colors.error || "#EF4444"}>
+            Could not refresh ritual details
+          </Text>
+          <Text variant="caption" color={themeColors.textMuted} style={styles.errorText}>
+            Showing the last loaded details. {error}
+          </Text>
+          <TouchableOpacity
+            onPress={refresh}
+            disabled={loading || refreshing}
+            style={styles.refreshStatusBtn}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Retry Refresh"
+          >
+            {refreshing ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <Text variant="captionMedium" color={colors.primary}>
+                ↻ Retry
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* Spiritual Escrow Badge */}
       <EscrowBadge
@@ -643,7 +722,7 @@ export const PanditBookingDetailsScreen: React.FC = () => {
             Amount Paid to Date
           </Text>
           <Text variant="bodyMedium" color={colors.primary}>
-            {formatCurrency(currentTotalPaid)}
+            {currentTotalPaid === null ? "Not verified" : formatCurrency(currentTotalPaid)}
           </Text>
         </View>
         <View style={styles.financeRow}>
@@ -652,13 +731,43 @@ export const PanditBookingDetailsScreen: React.FC = () => {
           </Text>
           <Text
             variant="bodyMedium"
-            color={hasOutstandingBalance ? colors.secondary || "#D97706" : colors.success || "#10B981"}
+            color={
+              !isBalanceVerified
+                ? themeColors.textMuted
+                : hasOutstandingBalance
+                  ? colors.secondary || "#D97706"
+                  : colors.success || "#10B981"
+            }
           >
-            {formatCurrency(currentOutstandingBalance)}
+            {currentOutstandingBalance === null
+              ? "Not verified"
+              : formatCurrency(currentOutstandingBalance)}
           </Text>
         </View>
 
-        {hasOutstandingBalance ? (
+        {!isBalanceVerified ? (
+          <View
+            style={[
+              styles.unsettledDevoteeBanner,
+              {
+                backgroundColor: isDark ? "rgba(148, 163, 184, 0.15)" : "#f8fafc",
+                borderColor: isDark ? "rgba(148, 163, 184, 0.3)" : "#cbd5e1",
+              },
+            ]}
+          >
+            <Text style={styles.unsettledIcon}>⚠️</Text>
+            <View style={styles.unsettledTextWrap}>
+              <Text variant="captionMedium" color={isDark ? "#E2E8F0" : "#334155"}>
+                Balance could not be verified
+              </Text>
+              <Text variant="caption" color={isDark ? "#CBD5E1" : "#475569"}>
+                The devotee's payment status is unavailable right now, so this ritual cannot be
+                marked completed. Tap 'Refresh Payment Status' to try again.
+              </Text>
+              {refreshStatusButton}
+            </View>
+          </View>
+        ) : hasOutstandingBalance ? (
           <View
             style={[
               styles.unsettledDevoteeBanner,
@@ -671,23 +780,12 @@ export const PanditBookingDetailsScreen: React.FC = () => {
             <Text style={styles.unsettledIcon}>⚠️</Text>
             <View style={styles.unsettledTextWrap}>
               <Text variant="captionMedium" color={isDark ? "#FDE68A" : "#92400e"}>
-                Devotee Balance Settlement Pending ({formatCurrency(currentOutstandingBalance)})
+                Devotee Balance Settlement Pending ({formatCurrency(currentOutstandingBalance ?? 0)})
               </Text>
               <Text variant="caption" color={isDark ? "#FCD34D" : "#b45309"}>
-                Devotee has an unsettled balance of {formatCurrency(currentOutstandingBalance)}. Please ask the devotee to settle the balance from their app before marking the ritual completed.
+                Devotee has an unsettled balance of {formatCurrency(currentOutstandingBalance ?? 0)}. Please ask the devotee to settle the balance from their app before marking the ritual completed.
               </Text>
-              <TouchableOpacity
-                onPress={refresh}
-                disabled={loading}
-                style={styles.refreshStatusBtn}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Refresh Payment Status"
-              >
-                <Text variant="captionMedium" color={colors.primary}>
-                  🔄 Refresh Payment Status
-                </Text>
-              </TouchableOpacity>
+              {refreshStatusButton}
             </View>
           </View>
         ) : (
@@ -716,13 +814,18 @@ export const PanditBookingDetailsScreen: React.FC = () => {
                 ? "Marking Completed..."
                 : "Mark Ritual as Completed 🕉️"
             }
-            variant={hasOutstandingBalance ? "outline" : "primary"}
+            variant={canSubmitCompletion ? "primary" : "outline"}
             size="lg"
             onPress={handlePressComplete}
-            disabled={completing || cancelling}
+            disabled={completing || cancelling || !isBalanceVerified}
             style={{ minHeight: 48 }}
           />
-          {hasOutstandingBalance ? (
+          {!isBalanceVerified ? (
+            <Text variant="caption" color={themeColors.textMuted} align="center" style={{ marginTop: 8 }}>
+              Devotee payment status is unverified. Tap 'Refresh Payment Status' before marking this
+              ritual completed.
+            </Text>
+          ) : hasOutstandingBalance ? (
             <Text variant="caption" color={themeColors.textMuted} align="center" style={{ marginTop: 8 }}>
               Devotee must settle remaining balance before ritual completion can be submitted.
             </Text>
@@ -1247,6 +1350,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 12,
     marginTop: 14,
+  },
+  refreshErrorBanner: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
   },
   refreshStatusBtn: {
     alignSelf: "flex-start",

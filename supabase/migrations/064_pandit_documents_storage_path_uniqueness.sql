@@ -1,0 +1,44 @@
+-- =============================================================================
+-- Migration 064: Enforce Pandit Document Storage-Path Uniqueness
+-- Description:
+--   1. Adds the missing business-key guarantee for pandit onboarding documents:
+--      exactly one public.pandit_documents row per (pandit_id, storage_path).
+--      - No uniqueness guarantee has ever existed on this pair. Migrations 022, 028, 029, 030,
+--        031 and 043 all inserted application documents with "ON CONFLICT DO NOTHING" while no
+--        matching constraint existed, so the clause never fired and repeated processing of a
+--        path could append duplicate rows.
+--      - approve_pandit_application (063) resolves document identity strictly by exact
+--        (pandit_id, storage_path) text and raises when more than one row matches. Without this
+--        index, a concurrent storage_path UPDATE (a non-FK column, so no parent row lock is taken)
+--        can still put a pandit into that unusable state.
+--   2. Plain, non-deferrable unique index:
+--      - Non-deferrable is required for ON CONFLICT conflict detection to be usable.
+--      - CONCURRENTLY cannot be used: Supabase applies migrations inside a transaction block.
+--      - Building the index takes a SHARE lock that blocks writes to public.pandit_documents
+--        for the duration of the build. Acceptable for this table's size and write volume.
+--   3. No data repair, no backfill, no deletions, no changes to RLS policies, grants or columns.
+--
+-- Pre-flight (run before applying; must return zero rows on every target environment):
+--   SELECT pandit_id, storage_path, count(*) AS duplicate_count
+--   FROM public.pandit_documents
+--   GROUP BY pandit_id, storage_path
+--   HAVING count(*) > 1;
+--   Verified empty on the target project. If duplicates are introduced before this migration is
+--   applied, CREATE UNIQUE INDEX raises 23505 and the migration transaction rolls back cleanly,
+--   leaving no partial state.
+--
+-- Interaction with existing functionality:
+--   - The pandit onboarding upload flow (panditApplicationService.uploadDocument) writes only to
+--     the 'pandit-documents' storage bucket at applications/{user_id}/{type}_{timestamp}_{name}
+--     and never inserts into public.pandit_documents, so uploads are unaffected.
+--   - The RLS policies from 012 (insert/update/delete restricted to the pandit's own 'pending'
+--     rows) remain unchanged; duplicate inserts from that path now fail explicitly instead of
+--     creating a second row for the same object.
+--   - approve_pandit_application inserts one row per distinct path, and duplicate entries inside
+--     a single application payload already no-op. A genuine race against a concurrent
+--     storage_path UPDATE now aborts the approval with 23505 instead of silently duplicating;
+--     retrying the approval is safe because the pre-check then resolves the row by status.
+-- =============================================================================
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pandit_documents_pandit_storage_path
+    ON public.pandit_documents (pandit_id, storage_path);

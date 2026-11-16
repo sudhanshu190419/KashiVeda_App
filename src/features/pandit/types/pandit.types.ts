@@ -132,10 +132,14 @@ export interface PanditBookingItem {
   location?: PanditBookingServiceLocation;
   line_items?: PanditBookingLineItem[];
   payout?: PanditPayoutItem | null;
-  outstanding_balance?: number;
-  total_paid?: number;
-  net_paid?: number;
-  total_refunded?: number;
+  // Authoritative values from calculate_booking_balance(). null means "unknown"
+  // (RPC failed or returned unusable data), which is never the same as zero.
+  outstanding_balance?: number | null;
+  total_paid?: number | null;
+  net_paid?: number | null;
+  total_refunded?: number | null;
+  balance_verified?: boolean;
+  balance_error?: string | null;
 }
 
 export interface PanditDashboardSummary {
@@ -153,6 +157,8 @@ export interface LiveSessionCredentials {
   room_name: string;
   server_url: string;
   expires_at: string;
+  scheduled_end_at?: string;
+  cutoff_at?: string;
 }
 
 export type PanditPayoutStatus =

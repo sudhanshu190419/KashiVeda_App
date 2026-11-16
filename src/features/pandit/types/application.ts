@@ -68,3 +68,67 @@ export interface AvailablePujaService {
   allowed_modes: string[];
   category_name?: string;
 }
+
+export interface PanditProfileVideo {
+  id: string;
+  user_id: string;
+  pandit_id?: string | null;
+  title: string;
+  storage_path: string;
+  poster_path?: string | null;
+  duration_seconds: number;
+  file_size_bytes: number;
+  video_codec?: string;
+  audio_codec?: string;
+  display_order: number;
+  created_at?: string;
+  updated_at?: string;
+  signed_url?: string;
+  poster_url?: string;
+}
+
+export type BackfillStep =
+  | "STARTING"
+  | "DOWNLOADING"
+  | "EXTRACTING"
+  | "UPLOADING"
+  | "UPDATING_DB"
+  | "COMPLETED"
+  | "SKIPPED"
+  | "FAILED";
+
+export type BackfillErrorCode =
+  | "DOWNLOAD_FAILED"
+  | "EXTRACTION_FAILED"
+  | "STORAGE_UPLOAD_FAILED"
+  | "DATABASE_UPDATE_FAILED"
+  | "UNKNOWN";
+
+export interface BackfillProgressInfo {
+  videoId: string;
+  title: string;
+  step: BackfillStep;
+  error?: string;
+  errorCode?: BackfillErrorCode;
+  index: number;
+  total: number;
+}
+
+export interface BackfillResultItem {
+  videoId: string;
+  title: string;
+  posterPath: string | null;
+  status: "BACKFILLED" | "SKIPPED" | "FAILED";
+  error?: string;
+  errorCode?: string;
+}
+
+export interface BackfillSummary {
+  total: number;
+  processed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  items: BackfillResultItem[];
+}
+

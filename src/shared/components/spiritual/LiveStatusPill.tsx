@@ -22,6 +22,11 @@ export type LiveStatusType =
   | 'requested'
   | 'approved'
   | 'completed'
+  | 'upcoming'
+  | 'payment_pending'
+  | 'cancelled'
+  | 'rescheduled'
+  | 'disputed'
   | string;
 
 export interface LiveStatusPillProps {
@@ -97,6 +102,56 @@ const STATUS_METADATA: Record<string, StatusMeta> = {
     bgKey: 'successBg',
     isPulseActive: false,
   },
+  // Canonical Booking Lifecycle States
+  completed: {
+    hi: '✓ संपन्न',
+    en: '✓ Completed',
+    colorKey: 'statusActive',
+    bgKey: 'successBg',
+    isPulseActive: false,
+  },
+  confirmed: {
+    hi: 'पुष्टि की गई',
+    en: 'Confirmed',
+    colorKey: 'brandPrimary',
+    bgKey: 'surfaceSubtle',
+    isPulseActive: false,
+  },
+  upcoming: {
+    hi: 'आगामी',
+    en: 'Upcoming',
+    colorKey: 'brandPrimary',
+    bgKey: 'surfaceSubtle',
+    isPulseActive: false,
+  },
+  payment_pending: {
+    hi: 'भुगतान प्रतीक्षित',
+    en: 'Payment Pending',
+    colorKey: 'warningFg',
+    bgKey: 'warningBg',
+    isPulseActive: false,
+  },
+  cancelled: {
+    hi: 'रद्द',
+    en: 'Cancelled',
+    colorKey: 'statusAlert',
+    bgKey: 'errorBg',
+    isPulseActive: false,
+  },
+  rescheduled: {
+    hi: 'पुनर्निर्धारित',
+    en: 'Rescheduled',
+    colorKey: 'warningFg',
+    bgKey: 'warningBg',
+    isPulseActive: false,
+  },
+  disputed: {
+    hi: 'विवादित',
+    en: 'Disputed',
+    colorKey: 'statusAlert',
+    bgKey: 'errorBg',
+    isPulseActive: false,
+  },
 };
 
 /**
@@ -112,13 +167,31 @@ const resolveStatusMeta = (rawStatus: string): StatusMeta => {
     return STATUS_METADATA.pandit_en_route;
   }
   if (normalized === 'completed') {
+    return STATUS_METADATA.completed;
+  }
+  if (normalized === 'purnahuti') {
     return STATUS_METADATA.purnahuti;
   }
   if (normalized === 'confirmed' || normalized === 'approved') {
-    return STATUS_METADATA.available;
+    return STATUS_METADATA.confirmed;
+  }
+  if (normalized === 'upcoming') {
+    return STATUS_METADATA.upcoming;
+  }
+  if (normalized === 'payment_pending') {
+    return STATUS_METADATA.payment_pending;
+  }
+  if (normalized === 'cancelled') {
+    return STATUS_METADATA.cancelled;
+  }
+  if (normalized === 'rescheduled') {
+    return STATUS_METADATA.rescheduled;
+  }
+  if (normalized === 'disputed') {
+    return STATUS_METADATA.disputed;
   }
 
-  return STATUS_METADATA[normalized] || STATUS_METADATA.available;
+  return STATUS_METADATA[normalized] || STATUS_METADATA.confirmed;
 };
 
 /**

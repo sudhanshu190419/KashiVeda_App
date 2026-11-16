@@ -1,0 +1,119 @@
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: C:\Projects\KashiVeda\node_modules\@livekit\react-native-webrtc\android\src\main\java\com\oney\WebRTCModule\StringUtils.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: Some input files use unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: C:\Projects\KashiVeda\node_modules\@react-native-google-signin\google-signin\android\src\main\java\com\reactnativegooglesignin\RNGoogleSigninModule.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+Note: C:\Projects\KashiVeda\node_modules\@livekit\react-native\android\src\main\java\com\livekit\reactnative\audio\AudioSwitchManager.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: C:\Projects\KashiVeda\node_modules\react-native-encrypted-storage\android\src\main\java\com\emeraldsanto\encryptedstorage\RNEncryptedStoragePackage.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: C:\Projects\KashiVeda\node_modules\react-native-incall-manager\android\src\main\java\com\zxcpoiu\incallmanager\InCallManagerModule.java uses unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+Note: C:\Projects\KashiVeda\node_modules\react-native-linear-gradient\android\src\main\java\com\BV\LinearGradient\LinearGradientPackage.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+                        ▒▒▓▓▓▓▒▒
+                     ▒▓▓▓▒▒░░▒▒▓▓▓▒
+                  ▒▓▓▓▓░░░▒▒▒▒░░░▓▓▓▓▒
+                 ▓▓▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▒▒▒▓▓
+                 ▓▓░░░░░▒▓▓▓▓▓▓▒░░░░░▓▓
+                 ▓▓░░▓▓▒░░░▒▒░░░▒▓▒░░▓▓
+                 ▓▓░░▓▓▓▓▓▒▒▒▒▓▓▓▓▒░░▓▓
+                 ▓▓░░▓▓▓▓▓▓▓▓▓▓▓▓▓▒░░▓▓
+                 ▓▓▒░░▒▒▓▓▓▓▓▓▓▓▒░░░▒▓▓
+                  ▒▓▓▓▒░░░▒▓▓▒░░░▒▓▓▓▒
+                     ▒▓▓▓▒░░░░▒▓▓▓▒
+                        ▒▒▓▓▓▓▒▒
+
+
+ WARN  the transform cache was reset.
+                Welcome to Metro v0.87.1
+              Fast - Scalable - Integrated
+
+
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: #
+transform[stderr]: # Fatal process out of memory: Zone
+transform[stderr]: #
+transform[stderr]: 
+transform[stderr]: ----- Native stack trace -----
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: #
+transform[stderr]: # Fatal process out of memory: Zone
+transform[stderr]: #
+transform[stderr]: ----- Native stack trace -----
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: <--- Last few GCs --->
+transform[stderr]: 
+transform[stderr]: [31696:000002A687141000]   145605 ms: Mark-Compact 50.5 (83.9) -> 35.9 (78.7) MB, pooled: 117 MB, 172.15 / 0.01 ms  (average mu = 0.984, current mu = 0.968) external memory pressure; GC in old space requested
+transform[stderr]: [31696:000002A687141000]   146331 ms: Mark-Compact 41.0 (78.7) -> 29.8 (77.0) MB, pooled: 118 MB, 132.51 / 0.02 ms  (average mu = 0.971, current mu = 0.818) external memory pressure; GC in old space requested
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: <--- JS stacktrace --->
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: 
+transform[stderr]: #
+transform[stderr]: # Fatal process out of memory: Zone
+transform[stderr]: #
+transform[stderr]: 
+transform[stderr]: ----- Native stack trace -----
+transform[stderr]: 
+transform[stderr]:  1: 00007FF775E11427 node::SetCppgcReference+16599
+transform[stderr]:  2: 00007FF775CE5D3F node::TriggerNodeReport+74095
+transform[stderr]:  3: 00007FF776F4BC16 v8::base::FatalOOM+54
+transform[stderr]:  4: 00007FF7768D2D41 v8::Function::Experimental_IsNopFunction+2801
+transform[stderr]:  5: 00007FF7763B5A4B v8::SnapshotCreator::GetIsolate+50059
+transform[stderr]:  6: 00007FF7761237EC CrashForExceptionInNonABICompliantCodeRange+293340
+transform[stderr]:  7: 00007FF7770A141C v8::internal::compiler::CompilationDependencies::TransitionDependencyOffTheRecord+100188
+transform[stderr]:  8: 00007FF7770AD9DD v8::internal::compiler::CompilationDependencies::TransitionDependencyOffTheRecord+150813
+transform[stderr]:  9: 00007FF7770ADACB v8::internal::compiler::CompilationDependencies::TransitionDependencyOffTheRecord+151051
+transform[stderr]: 10: 00007FF777387B75 v8::internal::compiler::CompilationDependencies::TransitionDependencyOffTheRecord+3141301
+transform[stderr]: 11: 00007FF777071C31 v8::internal::compiler::CompilationDependencies::~CompilationDependencies+822689
+transform[stderr]: 12: 00007FF77706C729 v8::internal::compiler::CompilationDependencies::~CompilationDependencies+800921
+transform[stderr]: 13: 00007FF77706606A v8::internal::compiler::CompilationDependencies::~CompilationDependencies+774618
+transform[stderr]: 14: 00007FF776850074 v8::SharedValueConveyor::SharedValueConveyor+30324
+transform[stderr]: 15: 00007FF776816C52 v8::Private::Name+42834
+transform[stderr]: 16: 00007FF776AD7B96 v8::PropertyDescriptor::writable+1996774
+transform[stderr]: 17: 00007FF775CE8AC0 DH_get0_priv_key+784
+transform[stderr]: 18: 00007FF775E72263 uv_poll_stop+371
+transform[stderr]: 19: 00007FF777660BCB inflateValidate+172219
+transform[stderr]: 20: 00007FFAA8F4DDA7 BaseThreadInitThunk+23
+transform[stderr]: 21: 00007FFAAA89EE4C RtlUserThreadStart+44
+[0mError: A jest worker process (pid=31696) was terminated by another process: signal=SIGTERM, exitCode=null. Operating system logs may contain more information on why this occurred.
+    at ChildProcessWorker._onExit (C:\Projects\KashiVeda\node_modules\jest-worker\build\workers\ChildProcessWorker.js:370:23)
+    at ChildProcess.emit (node:events:518:28)[0m
+[31m[1merror[22m[39m [0msrc\features\astrology\components\AstrologyPlanCard.tsx: A jest worker process (pid=31696) was terminated by another process: signal=SIGTERM, exitCode=null. Operating system logs may contain more information on why this occurred.[0m
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:createBundleReleaseJsAndAssets'.
+> Process 'command 'cmd'' finished with non-zero exit value 1
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 43m 13s

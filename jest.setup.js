@@ -1,5 +1,18 @@
 jest.setTimeout(30000);
 
+const { NativeModules } = require('react-native');
+NativeModules.VideoThumbnailModule = {
+  getThumbnail: jest.fn(async (videoUri, options) => {
+    const hash = String(videoUri).split('/').pop()?.replace(/[^a-zA-Z0-9]/g, '_') || 'sample';
+    return {
+      path: `file:///data/user/0/com.kashiveda/cache/thumbnails/thumb_${hash}.jpg`,
+      width: options?.maxWidth || 640,
+      height: options?.maxHeight || 360,
+      size: 45000,
+    };
+  }),
+};
+
 const mockStorageState = {};
 
 const mockAsyncStorage = {
@@ -139,6 +152,9 @@ jest.mock('@livekit/react-native', () => {
       configureAudio: jest.fn(() => Promise.resolve()),
       startAudioSession: jest.fn(() => Promise.resolve()),
       stopAudioSession: jest.fn(() => Promise.resolve()),
+      getAudioOutputs: jest.fn(() => Promise.resolve(['speaker', 'earpiece', 'headset', 'bluetooth'])),
+      selectAudioOutput: jest.fn(() => Promise.resolve()),
+      showAudioRoutePicker: jest.fn(() => Promise.resolve()),
     },
     AndroidAudioTypePresets: {
       communication: {},
@@ -214,5 +230,110 @@ jest.mock('react-native-reanimated', () => {
       inOut: () => (t) => t,
       ease: (t) => t,
     },
+  };
+});
+
+// @bam.tech/react-native-image-resizer mock
+const mockImageResizer = {
+  createResizedImage: jest.fn(
+    async (
+      uri,
+      width,
+      height,
+      format,
+      quality,
+      rotation = 0,
+      outputPath = null,
+      keepMeta = false,
+      options = {}
+    ) => {
+      let finalWidth = 1200;
+      let finalHeight = 900;
+      if (options.onlyScaleDown) {
+        finalWidth = Math.min(width, 1200);
+        finalHeight = Math.min(height, 900);
+      } else {
+        finalWidth = width;
+        finalHeight = height;
+      }
+      return {
+        path: `/mock/cache/resized_${Date.now()}.${(format || 'jpeg').toLowerCase()}`,
+        uri: `${uri}_resized.${(format || 'jpeg').toLowerCase()}`,
+        size: 1024 * 1024 * 2, // 2MB
+        name: `resized_${Date.now()}.${(format || 'jpeg').toLowerCase()}`,
+        width: finalWidth,
+        height: finalHeight,
+      };
+    }
+  ),
+};
+
+jest.mock('@bam.tech/react-native-image-resizer', () => ({
+  __esModule: true,
+  default: mockImageResizer,
+  ...mockImageResizer,
+}));
+
+// react-native-video mock (v7 API)
+jest.mock('react-native-video', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    __esModule: true,
+    useVideoPlayer: jest.fn((source, setup) => {
+      const listeners = {};
+      const player = {
+        isPlaying: false,
+        playing: false,
+        currentTime: 0,
+        duration: 45,
+        loop: false,
+        disableAudioSessionManagement: true,
+        play: jest.fn(() => {
+          player.isPlaying = true;
+          player.playing = true;
+          listeners['onPlaybackStateChange']?.forEach((cb) => cb({ isPlaying: true }));
+          listeners['playingChange']?.forEach((cb) => cb({ isPlaying: true }));
+        }),
+        pause: jest.fn(() => {
+          player.isPlaying = false;
+          player.playing = false;
+          listeners['onPlaybackStateChange']?.forEach((cb) => cb({ isPlaying: false }));
+          listeners['playingChange']?.forEach((cb) => cb({ isPlaying: false }));
+        }),
+        replaceSourceAsync: jest.fn(async (newSrc) => {
+          player.source = newSrc;
+          listeners['onLoad']?.forEach((cb) => cb({ duration: 45, width: 1920, height: 1080, orientation: 'landscape' }));
+        }),
+        replace: jest.fn((newSrc) => {
+          player.source = newSrc;
+          listeners['sourceChange']?.forEach((cb) => cb({ source: newSrc }));
+        }),
+        addEventListener: jest.fn((event, cb) => {
+          if (!listeners[event]) listeners[event] = [];
+          listeners[event].push(cb);
+          return {
+            remove: () => {
+              listeners[event] = listeners[event]?.filter((fn) => fn !== cb);
+            },
+          };
+        }),
+        addListener: jest.fn((event, cb) => {
+          if (!listeners[event]) listeners[event] = [];
+          listeners[event].push(cb);
+          return {
+            remove: () => {
+              listeners[event] = listeners[event]?.filter((fn) => fn !== cb);
+            },
+          };
+        }),
+      };
+      setup?.(player);
+      return player;
+    }),
+    VideoView: React.forwardRef(({ testID = 'rnc-video-view', style, player }, ref) => {
+      return React.createElement(View, { testID, style, ref });
+    }),
+    setAudioSessionManagementDisabled: jest.fn(),
   };
 });

@@ -1,0 +1,241 @@
+<USER_REQUEST>
+Project: KashiVeda
+Directory: C:\Projects\KashiVeda
+
+## Production incident
+
+Booking:
+`9cccfcb2-0257-437e-a491-0089df7ebbcd`
+
+Booking number:
+`KV-BK-20261111-DB3798`
+
+Balance payment order:
+`eea25555-b000-487a-8d39-f2c4c9fa297f`
+
+Payment order:
+- purpose = booking_balance
+- amount = ₹45,000
+- status = pending
+- provider_order_id = `order_Tyy7HKAmq6YZ2j`
+
+The initial ₹5,100 advance payment was successfully confirmed.
+
+The ₹45,000 balance payment produced repeated HTTP 500 responses from `razorpay-webhook`.
+
+No corresponding payment_transactions record exists.
+
+## 1. Root cause identified in deployed function
+
+The deployed function is:
+
+`public.confirm_booking_payment(uuid,text,numeric,text,jsonb)`
+
+Its booking_balance branch contains:
+
+```sql
+UPDATE public.payment_orders
+SET status = 'paid'::public.payment_order_status,
+    updated_at = now()
+WHERE id = v_order.id;
+
+UPDATE public.bookings
+SET balance_amount = GREATEST(0.00, v_booking.balance_amount - p_verified_amount),
+    updated_at = now()
+WHERE id = v_booking.id;
+```
+
+The second UPDATE is incorrect.
+
+The database enforces:
+
+`chk_bookings_amount_arithmetic CHECK (total_amount = advance_amount + balance_amount)`
+
+`bookings.balance_amount` represents the original balance allocation and must not be treated as the live outstanding balance.
+
+For this booking:
+- total_amount = 50100
+- advance_amount = 5100
+- balance_amount = 45000
+
+Reducing balance_amount to zero violates the financial integrity constraint.
+
+Because the function has already inserted the captured transaction earlier in the same PostgreSQL transaction, the constraint failure rolls back the transaction insertion and payment-order update as well.
+
+## 2. Required correction
+
+Inspect the complete deployed function definition and the chronological migration chain.
+
+Create a new forward-only migration after Migration 069.
+
+If 069 is the latest migration, use:
+
+`070_fix_booking_balance_payment_confirmation.sql`
+
+Do not edit migrations 001–069.
+
+Replace the complete `confirm_booking_payment()` function using the existing deployed definition as the source of truth.
+
+Preserve its exact signature:
+
+`confirm_booking_payment(uuid, text, numeric, text, jsonb)`
+
+### Change ONLY the incorrect booking_balance mutation
+
+The corrected booking_balance branch must:
+
+1. Validate the associated booking exists.
+2. Preserve existing cancelled/completed booking refund handling.
+3. Preserve active booking-state validation.
+4. Keep the captured transaction insertion and idempotency protections.
+5. Update the payment order status to `paid`.
+6. Update `bookings.updated_at` if needed.
+7. NEVER decrement or modify `bookings.balance_amount`.
+8. Return the existing `balance_paid` result structure.
+
+Use this pattern:
+
+```sql
+UPDATE public.payment_orders
+SET status = 'paid'::public.payment_order_status,
+    updated_at = now()
+WHERE id = v_order.id;
+
+-- balance_amount is the original booking allocation.
+-- Do not modify it after a balance payment.
+UPDATE public.bookings
+SET updated_at = now()
+WHERE id = v_booking.id;
+```
+
+The authoritative remaining balance must continue to be calculated from captured payment transactions using the existing `calculate_booking_balance()` function.
+
+Do not create a second balance calculation implementation.
+
+Do not weaken or remove `chk_bookings_amount_arithmetic`.
+
+## 3. Preserve every other payment invariant
+
+The replacement function must preserve:
+
+- Exact amount validation.
+- Provider payment ID uniqueness and cross-order collision protection.
+- Existing idempotency behavior.
+- Payment deadline and overdue handling.
+- Booking advance confirmation and conflict/refund handling.
+- Booking balance confirmation.
+- Prepone fee handling.
+- Kundli payment handling.
+- Subscription payment handling and AST-07 locks.
+- AST-P02 refund handling.
+- Existing transaction recording.
+- Existing payment-order transitions.
+- Existing function security and execution permissions.
+
+Do not rewrite unrelated branches or introduce a new financial policy.
+
+Compare the generated function against the current deployed function, not merely an older migration draft.
+
+## 4. Integration tests
+
+Add database-level tests where possible.
+
+At minimum test:
+
+A. Booking balance payment:
+- Initial total = 50100.
+- Advance allocation = 5100.
+- Original balance allocation = 45000.
+- Captured balance transaction = 45000.
+
+Expected:
+- payment order status = paid.
+- payment transaction status = captured.
+- bookings.balance_amount remains 45000.
+- calculate_booking_balance returns outstanding_balance = 0.
+- financial allocation constraint remains satisfied.
+
+B. Duplicate webhook:
+- Replaying the same provider payment ID does not create duplicate transactions.
+
+C. Incorrect amount:
+- Reject underpayment and overpayment.
+
+D. Cancelled booking:
+- Preserve existing refund behavior.
+
+E. Completed booking:
+- Preserve existing refund behavior.
+
+F. Other payment purposes:
+- Ensure booking_advance, prepone_fee, kundli and subscription behavior remains unchanged.
+
+Distinguish actual PostgreSQL integration tests from mocked Jest tests.
+
+## 5. Existing payment recovery precautions
+
+Do not:
+- Manually insert payment_transactions.
+- Manually mark payment_orders paid.
+- Change the booking balance allocation.
+- Create another payment order for this ₹45,000.
+- Trigger a refund automatically without verifying gateway status.
+- Modify this booking's historical data.
+
+The failed webhook RPC should have rolled back its database writes. Confirm this before recommending recovery.
+
+After the migration is reviewed and manually applied, the existing captured Razorpay event may be replayed using Razorpay's webhook resend mechanism, but only after verifying that the payment is actually CAPTURED at Razorpay and no matching transaction already exists.
+
+Do not collect the payment again.
+
+## 6. Customer and Pandit UI verification
+
+Inspect whether My Pujas and the Pandit dashboard derive the displayed outstanding balance from `calculate_booking_balance()` or incorrectly read the static `bookings.balance_amount`.
+
+If either uses the static allocation as the live outstanding balance, report it separately and propose a targeted frontend correction.
+
+Do not modify unrelated booking screens in this task unless necessary to resolve the stale outstanding-balance display.
+
+The completion guard must continue to reject ritual completion while the authoritative outstanding balance is greater than zero.
+
+After the ledger reaches zero, an eligible Pandit must be able to mark the ritual completed.
+
+## 7. Restrictions
+
+- Do not apply any migration.
+- Do not modify migrations 063–069.
+- Do not write to production.
+- Do not manually repair the affected payment.
+- Do not modify Temple-specific pricing or customer discovery.
+- Do not weaken financial constraints.
+- Do not build Android/iOS or run Gradle.
+- Do not collect device logs.
+
+## 8. Final report
+
+Provide:
+1. Exact root cause.
+2. New migration filename and full SQL.
+3. Exact code difference in booking_balance branch.
+4. Confirmation that bookings.balance_amount remains unchanged.
+5. Tests and results.
+6. Verification of all other payment branches.
+7. Razorpay recovery instructions.
+8. Any required My Pujas/Pandit dashboard refresh corrections.
+9. Confirmation that the existing booking's historical allocation remains intact.
+
+Do not claim payment recovery or production success until the migration is applied and the original payment event is successfully confirmed.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-11-12T00:14:50+05:30.
+
+The user's current state is as follows:
+Active Document: c:\Projects\KashiVeda\supabase\migrations\069_cutover_temple_specific_puja_pricing.sql (LANGUAGE_UNSPECIFIED)
+Cursor is on line: 1
+Other open documents:
+- c:\Projects\KashiVeda\scratch\test_customer_pandits_temple.py (LANGUAGE_UNSPECIFIED)
+- c:\Projects\KashiVeda\supabase\queries\temple_pricing_readiness_audit.sql (LANGUAGE_UNSPECIFIED)
+- c:\Projects\KashiVeda\supabase\migrations\068_harden_pandit_temple_puja_offerings_rls.sql (LANGUAGE_UNSPECIFIED)
+- c:\Projects\KashiVeda\supabase\migrations\067_pandit_temple_specific_puja_pricing.sql (LANGUAGE_UNSPECIFIED)
+- c:\Projects\KashiVeda\supabase\migrations\068_cutover_temple_specific_puja_pricing.sql (LANGUAGE_UNSPECIFIED)
+</ADDITIONAL_METADATA>

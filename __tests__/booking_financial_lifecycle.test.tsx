@@ -19,6 +19,24 @@ const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 let mockRouteParams: any = {};
 
+const balanceRetryAllowedVerification = () => ({
+  decision: "retry_allowed" as const,
+  reason: "allowed" as const,
+  outcome: "no_payment" as const,
+  paymentOrderId: null,
+  amount: null,
+  currency: null,
+  orderStatus: null,
+  providerOrderId: null,
+  providerOrderStatus: null,
+  capturedAmount: null,
+  refundState: null,
+  reuseExistingCheckout: false,
+  degraded: false,
+  checkedAt: "2026-11-13T10:00:00Z",
+  message: "No balance payment is pending or captured for this booking.",
+});
+
 jest.mock("@react-navigation/native", () => {
   const ReactModule = require("react");
   return {
@@ -129,7 +147,20 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRouteParams = {};
+    // Booking Details withholds Pay Remaining Balance until this read-only lookup confirms there
+    // is no open balance order, so every screen test resolves it explicitly.
+    jest
+      .spyOn(bookingPaymentService, "verifyBalancePaymentAttempt")
+      .mockResolvedValue(balanceRetryAllowedVerification());
   });
+
+  /** Lets the independent balance-order lookup settle before the screen is asserted. */
+  const flushScreenLookup = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+  };
 
   // 1. Balance Payment Order RPC Service
   test("1. bookingPaymentService.createBookingBalancePaymentOrder invokes create_booking_balance_payment_order RPC", async () => {
@@ -268,7 +299,15 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
   // 6. BookingDetailsScreen Renders Pay Remaining Balance CTA
   test("6. BookingDetailsScreen shows Pay Remaining Balance CTA when balance > 0", async () => {
     mockRouteParams = { bookingId: sampleBookingId };
-    jest.spyOn(bookingService, "fetchBookingDetail").mockResolvedValue(sampleConfirmedBooking);
+    // Payment is offered only from a verified RPC balance, so this fixture carries one.
+    jest.spyOn(bookingService, "fetchBookingDetail").mockResolvedValue({
+      ...sampleConfirmedBooking,
+      outstanding_balance: 1050,
+      total_paid: 1050,
+      net_paid: 1050,
+      total_refunded: 0,
+      balance_verified: true,
+    });
     const mockCreateBalanceOrder = jest.spyOn(
       bookingPaymentService,
       "createBookingBalancePaymentOrder"
@@ -287,6 +326,7 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
     await act(async () => {
       tree = ReactTestRenderer.create(<BookingDetailsScreen />);
     });
+    await flushScreenLookup();
 
     const str = extractAllText(tree.toJSON());
     expect(str).toContain("Outstanding Balance");
@@ -324,6 +364,11 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
       ...sampleConfirmedBooking,
       balance_amount: 0,
       advance_amount: 2100,
+      // Authoritative RPC payload; the settled badge requires it.
+      outstanding_balance: 0,
+      total_paid: 2100,
+      net_paid: 2100,
+      total_refunded: 0,
     };
     jest.spyOn(bookingService, "fetchBookingDetail").mockResolvedValue(fullyPaidBooking);
 
@@ -659,11 +704,12 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
       await act(async () => {
         tree = ReactTestRenderer.create(<BookingDetailsScreen />);
       });
+      await flushScreenLookup();
 
       const str = extractAllText(tree.toJSON());
       expect(str).toContain("Outstanding Balance");
       expect(str).toContain("Pay Remaining Balance — ₹38.50");
-      expect(str).toContain("Advance Paid (Confirmed)");
+      expect(str).toContain("Amount Paid (Confirmed)");
       expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
     });
 
@@ -793,6 +839,7 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
       await act(async () => {
         tree = ReactTestRenderer.create(<BookingDetailsScreen />);
       });
+      await flushScreenLookup();
 
       const buttons = tree.root.findAllByType(require("../src/shared/components/ui/Button.tsx").Button);
       const payBalBtn = buttons.find((b: any) =>
@@ -807,6 +854,398 @@ describe("M11 — Complete Booking Financial Lifecycle Test Suite", () => {
       // Verification: duplicate payment rejected, Alert shown, refresh called
       expect(mockCreateBalanceOrder).toHaveBeenCalledWith(sampleBookingId);
       expect(fetchSpy).toHaveBeenCalled();
+    });
+  });
+
+  // 13. Payment Summary truthfulness: the static advance allocation must never be
+  // reported as money received. All paid amounts come from calculate_booking_balance().
+  describe("Payment summary only reports payments the balance RPC confirms", () => {
+    const unpaidAllocation = {
+      total_amount: 855.0,
+      advance_percent: 10,
+      advance_amount: 805.5,
+      balance_amount: 49.5,
+    };
+
+    const renderScreenTree = async (overrides: Partial<BookingDetail>) => {
+      mockRouteParams = { bookingId: sampleBookingId };
+      jest.spyOn(bookingService, "fetchBookingDetail").mockResolvedValue({
+        ...(sampleConfirmedBooking as BookingDetail),
+        ...overrides,
+      } as BookingDetail);
+
+      let tree: any;
+      await act(async () => {
+        tree = ReactTestRenderer.create(<BookingDetailsScreen />);
+      });
+      await flushScreenLookup();
+      return { tree, str: extractAllText(tree.toJSON()) };
+    };
+
+    const renderScreen = async (overrides: Partial<BookingDetail>) =>
+      (await renderScreenTree(overrides)).str;
+
+    test("shows ₹0 paid when the advance payment order expired without a transaction", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "cancelled",
+        confirmed_at: null,
+        outstanding_balance: 855.0,
+        total_paid: 0,
+        net_paid: 0,
+        total_refunded: 0,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).not.toContain("₹805.50");
+      expect(str).not.toContain("Advance Paid");
+      expect(str).toContain("Recorded Balance (Not Payable) ₹855.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(str).not.toContain("Pay Remaining Balance");
+    });
+
+    test("shows ₹0 paid and no settled badge for a cancelled booking with no payment", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "cancelled",
+        cancelled_at: "2026-11-12T12:00:00Z",
+        confirmed_at: null,
+        outstanding_balance: 855.0,
+        total_paid: 0,
+        net_paid: 0,
+        total_refunded: 0,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).not.toContain("₹805.50");
+      expect(str).toContain("Recorded Balance (Not Payable) ₹855.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+    });
+
+    test("does not claim an advance was paid while the booking is payment_pending", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "payment_pending",
+        outstanding_balance: 855.0,
+        total_paid: 0,
+        net_paid: 0,
+        total_refunded: 0,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).not.toContain("₹805.50");
+      expect(str).not.toContain("Advance Paid");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(str).not.toContain("Pay Remaining Balance");
+    });
+
+    test("reports the RPC-confirmed advance for a successfully paid booking", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "confirmed",
+        outstanding_balance: 49.5,
+        total_paid: 805.5,
+        net_paid: 805.5,
+        total_refunded: 0,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹805.50");
+      expect(str).not.toContain("Advance Paid");
+      expect(str).toContain("Pay Remaining Balance — ₹49.50");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+    });
+
+    test("reports a partial payment instead of the advance obligation", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "confirmed",
+        outstanding_balance: 455.0,
+        total_paid: 400.0,
+        net_paid: 400.0,
+        total_refunded: 0,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹400.00");
+      expect(str).not.toContain("₹805.50");
+      expect(str).toContain("Outstanding Balance ₹455.00");
+    });
+
+    test("shows a Refunded row and zero retained amount after a full refund", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "cancelled",
+        cancelled_at: "2026-11-12T12:00:00Z",
+        confirmed_at: null,
+        outstanding_balance: 855.0,
+        total_paid: 805.5,
+        net_paid: 0,
+        total_refunded: 805.5,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).toContain("Refunded (Processed) ₹805.50");
+      expect(str).toContain("Total Received Before Refunds ₹805.50");
+      expect(str).toContain("Recorded Balance (Not Payable) ₹855.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+    });
+
+    test("never shows a settled badge or paid amount when the balance RPC payload is missing", async () => {
+      const { str, tree } = await renderScreenTree({
+        ...unpaidAllocation,
+        status: "confirmed",
+        outstanding_balance: null,
+        total_paid: null,
+        net_paid: null,
+        total_refunded: null,
+        balance_verified: false,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) Not verified");
+      expect(str).toContain("Outstanding Balance Not verified");
+      // No invented numbers: neither the static balance_amount (49.5) nor a ₹0.00 figure.
+      expect(str).not.toContain("₹49.50");
+      expect(str).not.toContain("₹0.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(str).not.toContain("Total Dakshina Paid (Confirmed)");
+      // Unknown balance must never reopen a checkout.
+      expect(str).not.toContain("Pay Remaining Balance");
+      expect(tree.root.findAllByProps({ testID: "pay-remaining-balance" })).toHaveLength(0);
+      expect(
+        tree.root.findAllByProps({ testID: "balance-amount-unverified" }).length
+      ).toBeGreaterThan(0);
+    });
+
+    test("fetchBookingDetail leaves balance fields unknown (null) when the RPC returns no payload", async () => {
+      (bookingService.fetchBookingDetail as any).mockRestore?.();
+
+      jest.spyOn(supabase, "from").mockImplementation((table: string) => {
+        if (table === "bookings") {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({
+                  data: {
+                    id: sampleBookingId,
+                    status: "payment_pending",
+                    total_amount: 855.0,
+                    advance_amount: 805.5,
+                    balance_amount: 49.5,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          } as any;
+        }
+        if (table === "booking_line_items") {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                order: jest.fn().mockResolvedValue({ data: [], error: null }),
+              }),
+            }),
+          } as any;
+        }
+        return {} as any;
+      });
+
+      jest.spyOn(supabase, "rpc").mockResolvedValue({ data: null, error: null } as any);
+
+      const result = await bookingService.fetchBookingDetail(sampleBookingId);
+
+      expect(result.outstanding_balance).toBeNull();
+      expect(result.total_paid).toBeNull();
+      expect(result.net_paid).toBeNull();
+      expect(result.total_refunded).toBeNull();
+      expect(result.balance_verified).toBe(false);
+      expect(typeof result.balance_error).toBe("string");
+    });
+
+    // -----------------------------------------------------------------------
+    // F-6 regression: every displayed amount comes from the balance RPC, and an
+    // unknown amount is never rendered as ₹0.00, as paid, or as payable.
+    // -----------------------------------------------------------------------
+    const fetchWithBalancePayload = async (payload: unknown) => {
+      (bookingService.fetchBookingDetail as any).mockRestore?.();
+
+      jest.spyOn(supabase, "from").mockImplementation((table: string) => {
+        if (table === "bookings") {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue({
+                  data: {
+                    id: sampleBookingId,
+                    status: "confirmed",
+                    total_amount: 855.0,
+                    advance_amount: 805.5,
+                    balance_amount: 49.5,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          } as any;
+        }
+        if (table === "booking_line_items") {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                order: jest.fn().mockResolvedValue({ data: [], error: null }),
+              }),
+            }),
+          } as any;
+        }
+        return {} as any;
+      });
+
+      jest.spyOn(supabase, "rpc").mockResolvedValue({ data: payload, error: null } as any);
+
+      return bookingService.fetchBookingDetail(sampleBookingId);
+    };
+
+    test("F-6: malformed RPC amounts stay unknown instead of becoming zero", async () => {
+      const result = await fetchWithBalancePayload({
+        booking_id: sampleBookingId,
+        total_amount: 855.0,
+        total_paid: "",
+        net_paid: "not-a-number",
+        total_refunded: {},
+        outstanding_balance: NaN,
+      });
+
+      expect(result.balance_verified).toBe(false);
+      expect(result.outstanding_balance).toBeNull();
+      expect(result.total_paid).toBeNull();
+      expect(result.net_paid).toBeNull();
+      expect(result.total_refunded).toBeNull();
+    });
+
+    test("F-6: screen shows no currency figure and no CTA for a malformed balance", async () => {
+      const { str, tree } = await renderScreenTree({
+        ...unpaidAllocation,
+        status: "confirmed",
+        // Values a broken RPC/client boundary could deliver at runtime.
+        outstanding_balance: NaN as any,
+        total_paid: "" as any,
+        net_paid: "abc" as any,
+        total_refunded: {} as any,
+      });
+
+      expect(str).toContain("Outstanding Balance Not verified");
+      expect(str).toContain("Amount Paid (Confirmed) Not verified");
+      expect(str).not.toContain("₹49.50");
+      expect(str).not.toContain("₹0.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(tree.root.findAllByProps({ testID: "pay-remaining-balance" })).toHaveLength(0);
+    });
+
+    test("F-6: a verified zero balance is still shown as ₹0.00", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "confirmed",
+        outstanding_balance: 0,
+        total_paid: 0,
+        net_paid: 0,
+        total_refunded: 0,
+        balance_verified: true,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).toContain("Outstanding Balance ₹0.00");
+      expect(str).not.toContain("Not verified");
+    });
+
+    test("F-6: partial refund shows net paid, the processed refund and the recomputed balance", async () => {
+      const { str, tree } = await renderScreenTree({
+        ...unpaidAllocation,
+        status: "confirmed",
+        total_amount: 90000,
+        advance_amount: 9000,
+        balance_amount: 81000,
+        outstanding_balance: 55000,
+        total_paid: 45000,
+        net_paid: 35000,
+        total_refunded: 10000,
+        balance_verified: true,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹35,000.00");
+      expect(str).toContain("Refunded (Processed) ₹10,000.00");
+      expect(str).toContain("Total Received Before Refunds ₹45,000.00");
+      expect(str).toContain("Outstanding Balance ₹55,000.00");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(
+        tree.root.findAllByProps({ testID: "pay-remaining-balance" }).length
+      ).toBeGreaterThan(0);
+    });
+
+    test("F-6: multiple processed refunds surface as one authoritative refunded total", async () => {
+      const str = await renderScreen({
+        ...unpaidAllocation,
+        status: "confirmed",
+        total_amount: 90000,
+        advance_amount: 9000,
+        balance_amount: 81000,
+        outstanding_balance: 70000,
+        total_paid: 90000,
+        net_paid: 20000,
+        total_refunded: 70000,
+        balance_verified: true,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹20,000.00");
+      expect(str).toContain("Refunded (Processed) ₹70,000.00");
+      expect(str).toContain("Total Received Before Refunds ₹90,000.00");
+      expect(str).toContain("Outstanding Balance ₹70,000.00");
+      // The RPC aggregates every refund; the summary must not multiply rows per refund.
+      expect(str.match(/Refunded \(Processed\)/g)).toHaveLength(1);
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+    });
+
+    test("F-6: fully refunded cancelled booking never looks payable or fully paid", async () => {
+      const { str, tree } = await renderScreenTree({
+        ...unpaidAllocation,
+        status: "cancelled",
+        cancelled_at: "2026-11-12T12:00:00Z",
+        confirmed_at: null,
+        total_amount: 90000,
+        advance_amount: 9000,
+        balance_amount: 81000,
+        outstanding_balance: 90000,
+        total_paid: 90000,
+        net_paid: 0,
+        total_refunded: 90000,
+        balance_verified: true,
+      });
+
+      expect(str).toContain("Amount Paid (Confirmed) ₹0.00");
+      expect(str).toContain("Refunded (Processed) ₹90,000.00");
+      expect(str).toContain("Recorded Balance (Not Payable) ₹90,000.00");
+      expect(str).toContain("This ritual was cancelled");
+      expect(str).not.toContain("Outstanding Balance ₹90,000.00");
+      expect(str).not.toContain("Pay Remaining Balance");
+      expect(str).not.toContain("Full Ritual Dakshina Paid & Cleared");
+      expect(tree.root.findAllByProps({ testID: "pay-remaining-balance" })).toHaveLength(0);
+    });
+
+    test("F-6: completed booking with a partial refund does not offer a payable balance", async () => {
+      const { str, tree } = await renderScreenTree({
+        ...unpaidAllocation,
+        status: "completed",
+        total_amount: 90000,
+        advance_amount: 9000,
+        balance_amount: 81000,
+        outstanding_balance: 10000,
+        total_paid: 90000,
+        net_paid: 80000,
+        total_refunded: 10000,
+        balance_verified: true,
+      });
+
+      expect(str).toContain("Recorded Balance (Not Payable) ₹10,000.00");
+      expect(str).toContain("This ritual is already completed");
+      expect(tree.root.findAllByProps({ testID: "pay-remaining-balance" })).toHaveLength(0);
     });
   });
 });

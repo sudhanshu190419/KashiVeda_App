@@ -189,40 +189,45 @@ describe("M5 Kundli Service End-to-End Test Suite", () => {
 
   // 1. Kundli Pandit discovery & filtering
   test("1 & 2. Discovers only Kundli-enabled, approved, and available Pandits with price > 0", async () => {
-    const mockSelect = jest.fn().mockReturnValue({
-      eq: jest.fn().mockReturnValue({
-        eq: jest.fn().mockReturnValue({
-          eq: jest.fn().mockReturnValue({
-            gt: jest.fn().mockReturnValue({
-              order: jest.fn().mockResolvedValue({
-                data: [
-                  {
-                    id: "pandit-vedic-1",
-                    user_id: "user-pandit-1",
-                    bio: "Vedic Scholar",
-                    years_experience: 15,
-                    languages: ["Hindi", "Sanskrit"],
-                    kundli_enabled: true,
-                    kundli_price: 1100,
-                    kundli_turnaround_days: 3,
-                    verification_status: "approved",
-                    public_status: "available",
-                    profiles: {
-                      display_name: "Acharya Vidyadhar Shastri",
-                      avatar_url: null,
-                    },
-                  },
-                ],
-                error: null,
-              }),
-            }),
-          }),
-        }),
-      }),
-    });
-
-    jest.spyOn(supabase, "from").mockReturnValue({
-      select: mockSelect,
+    // Customer-facing reads now go through the SECURITY DEFINER RPC get_customer_pandits()
+    // (direct pandit_profiles reads are filtered by RLS for customers).
+    const rpcSpy = jest.spyOn(supabase, "rpc").mockResolvedValue({
+      data: [
+        {
+          id: "pandit-vedic-1",
+          display_name: "Acharya Vidyadhar Shastri",
+          avatar_url: null,
+          bio: "Vedic Scholar",
+          years_experience: 15,
+          languages: ["Hindi", "Sanskrit"],
+          kundli_enabled: true,
+          kundli_price: 1100,
+          verification_status: "approved",
+          public_status: "available",
+        },
+        {
+          id: "pandit-no-kundli",
+          display_name: "No Kundli Service",
+          kundli_enabled: false,
+          kundli_price: 900,
+          public_status: "available",
+        },
+        {
+          id: "pandit-unavailable",
+          display_name: "Currently Unavailable",
+          kundli_enabled: true,
+          kundli_price: 1100,
+          public_status: "unavailable",
+        },
+        {
+          id: "pandit-free-kundli",
+          display_name: "Free Kundli",
+          kundli_enabled: true,
+          kundli_price: 0,
+          public_status: "available",
+        },
+      ],
+      error: null,
     } as any);
 
     const pandits = await kundliService.getKundliPandits();
@@ -230,6 +235,50 @@ describe("M5 Kundli Service End-to-End Test Suite", () => {
     expect(pandits[0].display_name).toBe("Acharya Vidyadhar Shastri");
     expect(pandits[0].kundli_price).toBe(1100);
     expect(pandits[0].kundli_enabled).toBe(true);
+    expect(rpcSpy).toHaveBeenCalledWith("get_customer_pandits", {
+      p_limit: 50,
+      p_offset: 0,
+      p_booking_eligible_only: true,
+    });
+    expect(rpcSpy).toHaveBeenCalledTimes(1); // 4 rows < page size -> no second page
+
+    rpcSpy.mockRestore();
+  });
+
+  test("1c. pages through the capped RPC so low-ranked Kundli Pandits are not dropped", async () => {
+    const fullPage = Array.from({ length: 50 }, (_, i) => ({
+      id: `non-kundli-${i}`,
+      display_name: `Non Kundli ${i}`,
+      kundli_enabled: false,
+      kundli_price: null,
+      public_status: "available",
+    }));
+    const shortPage = [
+      {
+        id: "pandit-kundli-late",
+        display_name: "Acharya Late Page",
+        kundli_enabled: true,
+        kundli_price: 751,
+        public_status: "available",
+      },
+    ];
+
+    const rpcSpy = jest
+      .spyOn(supabase, "rpc")
+      .mockResolvedValueOnce({ data: fullPage, error: null } as any)
+      .mockResolvedValueOnce({ data: shortPage, error: null } as any);
+
+    const pandits = await kundliService.getKundliPandits();
+
+    expect(rpcSpy).toHaveBeenCalledTimes(2);
+    expect(rpcSpy).toHaveBeenLastCalledWith("get_customer_pandits", {
+      p_limit: 50,
+      p_offset: 50,
+      p_booking_eligible_only: true,
+    });
+    expect(pandits.map((p) => p.id)).toEqual(["pandit-kundli-late"]);
+
+    rpcSpy.mockRestore();
   });
 
   // 3. Pandit-specific Kundli price rendering

@@ -1,6 +1,7 @@
 // src/features/pandit/screens/PanditApplicationWizardScreen.tsx
 import React, { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   StyleSheet,
   Switch,
@@ -21,14 +22,32 @@ import { colors, radius, spacing, useTheme, getDevanagariLineHeight } from "../.
 import { useLanguage } from "../../../shared/i18n/index.ts";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { Temple } from "../../booking/types/booking.types.ts";
+import { forwardGeocodeAddress } from "../../address/services/geocodingService.ts";
+import { useCustomerLocation } from "../../address/hooks/useCustomerLocation.ts";
+import {
+  LocationMapPickerModal,
+  ConfirmedMapLocation,
+} from "../components/LocationMapPickerModal.tsx";
 import { panditApplicationService } from "../services/panditApplicationService.ts";
 import { panditTempleService } from "../services/panditTempleService.ts";
 import {
   AvailablePujaService,
   PanditApplicationDocument,
   PanditApplicationDocumentType,
+  PanditProfileVideo,
   ServiceModePrices,
 } from "../types/application.ts";
+import { VAvatar } from "../../../shared/components/foundations/VAvatar.tsx";
+import { Ionicons } from "../../../shared/components/icons/index.ts";
+import { pick, types, isErrorWithCode, errorCodes } from "@react-native-documents/picker";
+import {
+  PHOTO_MAX_ORIGINAL_BYTES,
+  VIDEO_MAX_BYTES,
+  VIDEO_MAX_DURATION_SECONDS,
+  PANDIT_MAX_VIDEOS,
+} from "../../../shared/utils/mediaValidation.ts";
+import { DatePickerModal } from "../../../shared/components/foundations/DatePickerModal.tsx";
+
 
 export interface ModePriceInput {
   home?: string;
@@ -63,18 +82,19 @@ const SAMPRADAYAS = [
 ];
 
 const SACRED_HUBS = [
-  { name: "Assi Ghat, Varanasi", label: "Assi Ghat, Varanasi", city: "Varanasi", address: "Assi Ghat Sacred Kshetra, Varanasi", lat: 25.2890, lng: 82.9994, latitude: 25.2890, longitude: 82.9994 },
-  { name: "Kashi Vishwanath, Godowlia", label: "Kashi Vishwanath, Godowlia", city: "Varanasi", address: "Kashi Vishwanath Sanctum, Godowlia, Varanasi", lat: 25.3109, lng: 83.0104, latitude: 25.3109, longitude: 83.0104 },
-  { name: "Dashashwamedh Ghat", label: "Dashashwamedh Ghat", city: "Varanasi", address: "Dashashwamedh Ghat, Varanasi", lat: 25.3072, lng: 83.0108, latitude: 25.3072, longitude: 83.0108 },
-  { name: "Sigra / Cantt, Varanasi", label: "Sigra / Cantt, Varanasi", city: "Varanasi", address: "Sigra Central Area, Varanasi", lat: 25.3216, lng: 82.9872, latitude: 25.3216, longitude: 82.9872 },
-  { name: "Sarnath, Varanasi", label: "Sarnath, Varanasi", city: "Varanasi", address: "Sarnath Dharmarajika Kshetra, Varanasi", lat: 25.3762, lng: 83.0227, latitude: 25.3762, longitude: 83.0227 },
-  { name: "Ram Janmabhoomi, Ayodhya", label: "Ram Janmabhoomi, Ayodhya", city: "Ayodhya", address: "Ram Janmabhoomi Marg, Ayodhya", lat: 26.7956, lng: 82.1944, latitude: 26.7956, longitude: 82.1944 },
-  { name: "Har Ki Pauri, Haridwar", label: "Har Ki Pauri, Haridwar", city: "Haridwar", address: "Har Ki Pauri, Haridwar", lat: 29.9567, lng: 78.1707, latitude: 29.9567, longitude: 78.1707 },
+  { name: "Assi Ghat, Varanasi", label: "Assi Ghat, Varanasi", city: "Varanasi", state: "Uttar Pradesh", pincode: "221005", address: "Assi Ghat Sacred Kshetra, Varanasi", lat: 25.2890, lng: 82.9994, latitude: 25.2890, longitude: 82.9994 },
+  { name: "Kashi Vishwanath, Godowlia", label: "Kashi Vishwanath, Godowlia", city: "Varanasi", state: "Uttar Pradesh", pincode: "221001", address: "Kashi Vishwanath Sanctum, Godowlia, Varanasi", lat: 25.3109, lng: 83.0104, latitude: 25.3109, longitude: 83.0104 },
+  { name: "Dashashwamedh Ghat", label: "Dashashwamedh Ghat", city: "Varanasi", state: "Uttar Pradesh", pincode: "221001", address: "Dashashwamedh Ghat, Varanasi", lat: 25.3072, lng: 83.0108, latitude: 25.3072, longitude: 83.0108 },
+  { name: "Sigra / Cantt, Varanasi", label: "Sigra / Cantt, Varanasi", city: "Varanasi", state: "Uttar Pradesh", pincode: "221002", address: "Sigra Central Area, Varanasi", lat: 25.3216, lng: 82.9872, latitude: 25.3216, longitude: 82.9872 },
+  { name: "Sarnath, Varanasi", label: "Sarnath, Varanasi", city: "Varanasi", state: "Uttar Pradesh", pincode: "221007", address: "Sarnath Dharmarajika Kshetra, Varanasi", lat: 25.3762, lng: 83.0227, latitude: 25.3762, longitude: 83.0227 },
+  { name: "Ram Janmabhoomi, Ayodhya", label: "Ram Janmabhoomi, Ayodhya", city: "Ayodhya", state: "Uttar Pradesh", pincode: "224123", address: "Ram Janmabhoomi Marg, Ayodhya", lat: 26.7956, lng: 82.1944, latitude: 26.7956, longitude: 82.1944 },
+  { name: "Har Ki Pauri, Haridwar", label: "Har Ki Pauri, Haridwar", city: "Haridwar", state: "Uttarakhand", pincode: "249401", address: "Har Ki Pauri, Haridwar", lat: 29.9567, lng: 78.1707, latitude: 29.9567, longitude: 78.1707 },
 ];
 
 export const PanditApplicationWizardScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { user, profile } = useAuth();
+  const { requestCurrentLocation } = useCustomerLocation();
   const { isDark, colors: themeColors } = useTheme();
   const { language } = useLanguage();
   const isHi = language === "hi";
@@ -87,21 +107,62 @@ export const PanditApplicationWizardScreen: React.FC = () => {
   // Step 1: Personal
   const [fullName, setFullName] = useState<string>("");
   const [dob, setDob] = useState<string>("");
+  const [isDobPickerVisible, setIsDobPickerVisible] = useState<boolean>(false);
   const [phone, setPhone] = useState<string>("");
   const [email, setEmail] = useState<string>("");
 
-  // Step 2: Professional
+  const maxDobDate = React.useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 18);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }, []);
+
+  const defaultAdultDob = React.useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 30);
+    return `${d.getFullYear()}-01-01`;
+  }, []);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile?.avatar_url || null);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState<boolean>(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // Step 2: Professional & Media
   const [bio, setBio] = useState<string>("");
   const [experienceYears, setExperienceYears] = useState<string>("");
   const [languages, setLanguages] = useState<string[]>(["Sanskrit", "Hindi"]);
   const [vedicTradition, setVedicTradition] = useState<string>("Smarta");
+  const [profileVideos, setProfileVideos] = useState<PanditProfileVideo[]>([]);
+  const [isUploadingVideo, setIsUploadingVideo] = useState<boolean>(false);
+  const [videoTitleInput, setVideoTitleInput] = useState<string>("");
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoSuccess, setVideoSuccess] = useState<string | null>(null);
+  const [pendingRetryVideo, setPendingRetryVideo] = useState<{
+    storagePath: string;
+    title: string;
+    displayOrder: number;
+  } | null>(null);
+  const [isBackfillingThumbnails, setIsBackfillingThumbnails] = useState<boolean>(false);
+  const [backfillProgressText, setBackfillProgressText] = useState<string | null>(null);
+
 
   // Step 3: Coverage & Services
   const [primaryCity, setPrimaryCity] = useState<string>("Varanasi");
+  const [houseNumber, setHouseNumber] = useState<string>("");
+  const [streetLocality, setStreetLocality] = useState<string>("");
+  const [state, setState] = useState<string>("Uttar Pradesh");
+  const [pincode, setPincode] = useState<string>("");
   const [baseAddress, setBaseAddress] = useState<string>("");
   const [baseLatitude, setBaseLatitude] = useState<string>("");
   const [baseLongitude, setBaseLongitude] = useState<string>("");
   const [serviceRadiusKm, setServiceRadiusKm] = useState<string>("25");
+  const [isLocationConfirmed, setIsLocationConfirmed] = useState<boolean>(false);
+  const [confirmedAddressLabel, setConfirmedAddressLabel] = useState<string>("");
+  const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
+  const [geocodeError, setGeocodeError] = useState<string | null>(null);
+  const [mapModalVisible, setMapModalVisible] = useState<boolean>(false);
   const [availablePujas, setAvailablePujas] = useState<AvailablePujaService[]>([]);
   const [selectedPujaIds, setSelectedPujaIds] = useState<string[]>([]);
   const [activeTemples, setActiveTemples] = useState<Temple[]>([]);
@@ -125,14 +186,17 @@ export const PanditApplicationWizardScreen: React.FC = () => {
       try {
         setIsLoading(true);
 
-        // 1. Fetch available pujas & active temples in parallel
-        const [pujas, temples] = await Promise.all([
+        // 1. Fetch available pujas, active temples & profile videos in parallel
+        const [pujas, temples, videos] = await Promise.all([
           panditApplicationService.fetchAvailablePujas(),
           panditTempleService.fetchActiveTemples(),
+          panditApplicationService.fetchProfileVideos(user.id),
         ]);
         if (isMounted) {
           setAvailablePujas(pujas);
           setActiveTemples(temples);
+          if (videos) setProfileVideos(videos);
+          if (profile?.avatar_url) setAvatarUrl(profile.avatar_url);
         }
 
         // 2. Fetch existing application if user previously started one
@@ -142,7 +206,7 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           setFullName(app.full_name || profile?.display_name || "");
           setDob(app.date_of_birth || "");
           setPhone(app.phone || profile?.phone || "");
-          setEmail(app.email || profile?.email || "");
+          setEmail(app.email || profile?.email || user.email || "");
           setBio(app.bio || "");
           setExperienceYears(app.years_experience ? String(app.years_experience) : "5");
           if (app.languages && app.languages.length > 0) {
@@ -156,12 +220,31 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           }
           if (app.base_address) {
             setBaseAddress(app.base_address);
+            const parts = app.base_address.split(",").map((s) => s.trim());
+            if (parts.length >= 3) {
+              const lastPart = parts[parts.length - 1];
+              if (/^\d{6}$/.test(lastPart)) {
+                setPincode(lastPart);
+                setState(parts[parts.length - 2]);
+                const remaining = parts.slice(0, parts.length - 3);
+                if (remaining.length > 1) {
+                  setHouseNumber(remaining[0]);
+                  setStreetLocality(remaining.slice(1).join(", "));
+                } else if (remaining.length === 1) {
+                  setStreetLocality(remaining[0]);
+                }
+              } else {
+                setStreetLocality(app.base_address);
+              }
+            } else {
+              setStreetLocality(app.base_address);
+            }
           }
-          if (app.base_latitude != null) {
+          if (app.base_latitude != null && app.base_longitude != null) {
             setBaseLatitude(String(app.base_latitude));
-          }
-          if (app.base_longitude != null) {
             setBaseLongitude(String(app.base_longitude));
+            setIsLocationConfirmed(true);
+            setConfirmedAddressLabel(app.base_address || `${app.primary_city || "Selected location"}`);
           }
           if (app.service_radius_km) {
             setServiceRadiusKm(String(app.service_radius_km));
@@ -213,7 +296,7 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         } else if (isMounted) {
           setFullName(profile?.display_name || "");
           setPhone(profile?.phone || "");
-          setEmail(profile?.email || "");
+          setEmail(profile?.email || user.email || "");
         }
       } catch (err) {
         console.warn("Could not load initial application data:", err);
@@ -297,6 +380,326 @@ export const PanditApplicationWizardScreen: React.FC = () => {
     setDocuments(documents.filter((d) => d.document_type !== type));
   };
 
+  const handlePickPhoto = async () => {
+    if (!user?.id) return;
+    setPhotoError(null);
+    try {
+      const [file] = await pick({
+        mode: "open",
+        type: [types.images, "image/jpeg", "image/png", "image/webp"],
+      });
+      if (!file || !file.uri) return;
+
+      setIsUploadingPhoto(true);
+      const publicUrl = await panditApplicationService.uploadProfilePhoto(user.id, {
+        uri: file.uri,
+        name: file.name || "profile_avatar.jpg",
+        type: file.type || "image/jpeg",
+        size: file.size || undefined,
+      });
+
+      setAvatarUrl(publicUrl);
+    } catch (err: any) {
+      if (
+        (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) ||
+        err?.code === "OPERATION_CANCELED" ||
+        err?.code === "DOCUMENT_PICKER_CANCELED" ||
+        err?.message?.toLowerCase().includes("cancel")
+      ) {
+        return;
+      }
+      setPhotoError(err?.message || "Failed to upload profile photo.");
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
+
+  const handlePickVideo = async () => {
+    if (!user?.id) return;
+    setVideoError(null);
+    setVideoSuccess(null);
+
+    if (profileVideos.length >= PANDIT_MAX_VIDEOS) {
+      setVideoError(`Maximum ${PANDIT_MAX_VIDEOS} profile videos allowed.`);
+      return;
+    }
+
+    const title = videoTitleInput.trim();
+    if (!title || title.length < 2) {
+      setVideoError("Please enter a descriptive title for the video before uploading (min 2 characters).");
+      return;
+    }
+
+    try {
+      const [file] = await pick({
+        mode: "open",
+        type: [types.video, "video/mp4"],
+      });
+      if (!file || !file.uri) return;
+
+      setIsUploadingVideo(true);
+      const newVideo = await panditApplicationService.uploadProfileVideo({
+        userId: user.id,
+        file: {
+          uri: file.uri,
+          name: file.name || "vedic_recitation.mp4",
+          type: file.type || "video/mp4",
+          size: file.size || undefined,
+        },
+        title,
+        displayOrder: profileVideos.length + 1,
+      });
+
+      setProfileVideos((prev) => [...prev, newVideo]);
+      setVideoTitleInput("");
+      setPendingRetryVideo(null);
+      setVideoSuccess("Video uploaded successfully.");
+    } catch (err: any) {
+      if (
+        (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) ||
+        err?.code === "OPERATION_CANCELED" ||
+        err?.code === "DOCUMENT_PICKER_CANCELED" ||
+        err?.message?.toLowerCase().includes("cancel")
+      ) {
+        return;
+      }
+      if (err?.storagePath) {
+        setPendingRetryVideo({
+          storagePath: err.storagePath,
+          title,
+          displayOrder: profileVideos.length + 1,
+        });
+      }
+      setVideoError(err?.message || "Failed to upload video.");
+    } finally {
+      setIsUploadingVideo(false);
+    }
+  };
+
+  const handleRetryFinalizeVideo = async () => {
+    if (!pendingRetryVideo) return;
+    setIsUploadingVideo(true);
+    setVideoError(null);
+    try {
+      const finalized = await panditApplicationService.finalizeProfileVideo({
+        storagePath: pendingRetryVideo.storagePath,
+        title: pendingRetryVideo.title,
+        displayOrder: pendingRetryVideo.displayOrder,
+      });
+      setProfileVideos((prev) => [...prev, finalized]);
+      setPendingRetryVideo(null);
+      setVideoTitleInput("");
+      setVideoSuccess("Video finalized and added to profile.");
+    } catch (err: any) {
+      setVideoError(err?.message || "Finalization failed. Tap retry to try again.");
+    } finally {
+      setIsUploadingVideo(false);
+    }
+  };
+
+  const handleRemoveVideo = (video: PanditProfileVideo) => {
+    Alert.alert(
+      "Remove Video",
+      `Are you sure you want to delete "${video.title}"?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!user?.id) return;
+            try {
+              setVideoError(null);
+              await panditApplicationService.deleteProfileVideo(video.id, video.storage_path, user.id, video.poster_path);
+              setProfileVideos((prev) => prev.filter((v) => v.id !== video.id));
+              setVideoSuccess("Video removed.");
+            } catch (err: any) {
+              setVideoError(err?.message || "Failed to delete video.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleBackfillThumbnails = async () => {
+    if (!user?.id || isBackfillingThumbnails) return;
+    setIsBackfillingThumbnails(true);
+    setVideoError(null);
+    setVideoSuccess(null);
+    try {
+      const summary = await panditApplicationService.backfillMissingVideoThumbnails(
+        user.id,
+        (progress) => {
+          setBackfillProgressText(`${progress.title}: ${progress.step} (${progress.index}/${progress.total})`);
+        }
+      );
+      // Refresh video list
+      const refreshed = await panditApplicationService.fetchProfileVideos(user.id);
+      if (refreshed) {
+        setProfileVideos(refreshed);
+      }
+      setVideoSuccess(`Thumbnails updated successfully (${summary.succeeded} backfilled).`);
+    } catch (err: any) {
+      setVideoError(`Thumbnail generation failed: ${err.message || String(err)}`);
+    } finally {
+      setIsBackfillingThumbnails(false);
+      setBackfillProgressText(null);
+    }
+  };
+
+  const getFormattedBaseAddress = (): string => {
+    const line1 = [houseNumber.trim(), streetLocality.trim()].filter(Boolean).join(", ");
+    const line2 = [primaryCity.trim(), state.trim(), pincode.trim()].filter(Boolean).join(", ");
+    const built = [line1, line2].filter(Boolean).join(", ");
+    return built || baseAddress.trim();
+  };
+
+  const handleCityChange = (val: string) => {
+    setPrimaryCity(val);
+    setIsLocationConfirmed(false);
+    setGeocodeError(null);
+  };
+
+  const handleHouseNumberChange = (val: string) => {
+    setHouseNumber(val);
+    setIsLocationConfirmed(false);
+    setGeocodeError(null);
+  };
+
+  const handleStreetLocalityChange = (val: string) => {
+    setStreetLocality(val);
+    setIsLocationConfirmed(false);
+    setGeocodeError(null);
+  };
+
+  const handleStateChange = (val: string) => {
+    setState(val);
+    setIsLocationConfirmed(false);
+    setGeocodeError(null);
+  };
+
+  const handlePincodeChange = (val: string) => {
+    setPincode(val);
+    setIsLocationConfirmed(false);
+    setGeocodeError(null);
+  };
+
+  const handleGeocodeAddress = async () => {
+    if (!primaryCity.trim()) {
+      setGeocodeError("Primary Service City is required before geocoding.");
+      return;
+    }
+    const cleanStreet = [houseNumber.trim(), streetLocality.trim()].filter(Boolean).join(", ");
+    if (!cleanStreet) {
+      setGeocodeError("Please enter your street, locality, or sector for accurate location resolution.");
+      return;
+    }
+
+    try {
+      setIsGeocoding(true);
+      setGeocodeError(null);
+      const res = await forwardGeocodeAddress({
+        addressLine1: cleanStreet,
+        city: primaryCity.trim(),
+        state: state.trim() || undefined,
+        pincode: pincode.trim() || undefined,
+      });
+
+      if (res.latitude != null && res.longitude != null) {
+        setBaseLatitude(String(res.latitude));
+        setBaseLongitude(String(res.longitude));
+        setIsLocationConfirmed(true);
+        setConfirmedAddressLabel(
+          res.displayName || `${cleanStreet}, ${primaryCity.trim()}${pincode.trim() ? " - " + pincode.trim() : ""}`
+        );
+        setGeocodeError(null);
+      } else {
+        setIsLocationConfirmed(false);
+        setGeocodeError(
+          "Could not resolve this address. Please check the street and pincode, or select your location on the map."
+        );
+      }
+    } catch {
+      setIsLocationConfirmed(false);
+      setGeocodeError(
+        "Could not resolve this address. Please check the street and pincode, or select your location on the map."
+      );
+    } finally {
+      setIsGeocoding(false);
+    }
+  };
+
+  const handleUseCurrentLocation = async () => {
+    try {
+      setIsGeocoding(true);
+      setGeocodeError(null);
+      const detected = await requestCurrentLocation();
+      if (detected && detected.latitude && detected.longitude) {
+        setBaseLatitude(String(detected.latitude));
+        setBaseLongitude(String(detected.longitude));
+        if (detected.city) setPrimaryCity(detected.city);
+        if (detected.state) setState(detected.state);
+        if (detected.pincode) setPincode(detected.pincode);
+        if (detected.locality) {
+          setStreetLocality(detected.locality);
+        } else if (detected.formattedAddress) {
+          setStreetLocality(detected.formattedAddress);
+        }
+        setIsLocationConfirmed(true);
+        const resolvedLabel =
+          detected.formattedAddress ||
+          [detected.locality, detected.city, detected.pincode].filter(Boolean).join(", ");
+        setConfirmedAddressLabel(
+          resolvedLabel || `${detected.latitude.toFixed(4)}°N, ${detected.longitude.toFixed(4)}°E`
+        );
+      }
+    } catch {
+      setGeocodeError("Could not retrieve current GPS location. Please check location permissions or pin on the map.");
+    } finally {
+      setIsGeocoding(false);
+    }
+  };
+
+  const handleMapLocationSelect = (loc: ConfirmedMapLocation) => {
+    setBaseLatitude(String(loc.latitude));
+    setBaseLongitude(String(loc.longitude));
+    if (loc.city) {
+      setPrimaryCity(loc.city);
+    }
+    if (loc.state) {
+      setState(loc.state);
+    }
+    if (loc.pincode) {
+      setPincode(loc.pincode);
+    }
+    if (loc.locality) {
+      setStreetLocality(loc.locality);
+    } else if (loc.formattedAddress && !streetLocality.trim()) {
+      setStreetLocality(loc.formattedAddress);
+    }
+    setIsLocationConfirmed(true);
+    setConfirmedAddressLabel(
+      loc.formattedAddress || `${loc.latitude.toFixed(4)}°N, ${loc.longitude.toFixed(4)}°E`
+    );
+    setGeocodeError(null);
+    setMapModalVisible(false);
+  };
+
+  useEffect(() => {
+    if (currentStep !== 3) return;
+    if (isLocationConfirmed || isGeocoding) return;
+    if (!primaryCity.trim()) return;
+
+    const cleanStreet = [houseNumber.trim(), streetLocality.trim()].filter(Boolean).join(", ");
+    if (cleanStreet.length >= 3 && pincode.trim().length === 6) {
+      const timer = setTimeout(() => {
+        handleGeocodeAddress();
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [currentStep, isLocationConfirmed, isGeocoding, houseNumber, streetLocality, primaryCity, state, pincode]);
+
   const validateStep = (step: number): boolean => {
     if (step === 1) {
       if (!fullName.trim()) {
@@ -322,7 +725,8 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         Alert.alert("City Required", "Please provide your primary service city.");
         return false;
       }
-      if (!baseAddress.trim()) {
+      const streetOrBase = streetLocality.trim() || houseNumber.trim() || baseAddress.trim();
+      if (!streetOrBase) {
         Alert.alert(
           "Service Base Address Required",
           "Please specify your home residence or service base location address (e.g. house number, street, locality) to establish your operational Home Puja service area."
@@ -331,10 +735,18 @@ export const PanditApplicationWizardScreen: React.FC = () => {
       }
       const lat = parseFloat(baseLatitude.trim());
       const lng = parseFloat(baseLongitude.trim());
-      if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lng) || lng < -180 || lng > 180) {
+      if (
+        !isLocationConfirmed ||
+        isNaN(lat) ||
+        lat < -90 ||
+        lat > 90 ||
+        isNaN(lng) ||
+        lng < -180 ||
+        lng > 180
+      ) {
         Alert.alert(
           "Operational Coordinates Required",
-          "Please enter valid operational coordinates (Latitude -90 to 90, Longitude -180 to 180) or select a sacred hub preset. Home Puja service coverage depends on exact PostGIS spatial distance."
+          "Please verify and confirm your operational location coordinates using 'Verify Address', 'Pin on Map', or 'Use GPS'. Home Puja service coverage depends on exact PostGIS spatial distance."
         );
         return false;
       }
@@ -463,6 +875,12 @@ export const PanditApplicationWizardScreen: React.FC = () => {
     if (!user?.id) return;
     try {
       setIsSaving(true);
+      const finalAddress = getFormattedBaseAddress();
+      const parsedLat = parseFloat(baseLatitude.trim());
+      const parsedLng = parseFloat(baseLongitude.trim());
+      const validLat = isLocationConfirmed && !isNaN(parsedLat) ? parsedLat : null;
+      const validLng = isLocationConfirmed && !isNaN(parsedLng) ? parsedLng : null;
+
       const saved = await panditApplicationService.saveDraftApplication(user.id, {
         id: existingAppId || undefined,
         full_name: fullName,
@@ -474,9 +892,9 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         languages,
         vedic_tradition: vedicTradition,
         primary_city: primaryCity,
-        base_address: baseAddress.trim() || null,
-        base_latitude: parseFloat(baseLatitude.trim()) || null,
-        base_longitude: parseFloat(baseLongitude.trim()) || null,
+        base_address: finalAddress || null,
+        base_latitude: validLat,
+        base_longitude: validLng,
         service_radius_km: parseFloat(serviceRadiusKm) || 25,
         selected_puja_ids: selectedPujaIds,
         selected_temple_ids: selectedTempleIds,
@@ -530,6 +948,11 @@ export const PanditApplicationWizardScreen: React.FC = () => {
 
     try {
       setIsSaving(true);
+      const finalAddress = getFormattedBaseAddress();
+      const parsedLat = parseFloat(baseLatitude.trim());
+      const parsedLng = parseFloat(baseLongitude.trim());
+      const validLat = isLocationConfirmed && !isNaN(parsedLat) ? parsedLat : null;
+      const validLng = isLocationConfirmed && !isNaN(parsedLng) ? parsedLng : null;
 
       // 1. Ensure draft is saved
       const saved = await panditApplicationService.saveDraftApplication(user.id, {
@@ -543,9 +966,9 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         languages,
         vedic_tradition: vedicTradition,
         primary_city: primaryCity,
-        base_address: baseAddress.trim() || null,
-        base_latitude: parseFloat(baseLatitude.trim()) || null,
-        base_longitude: parseFloat(baseLongitude.trim()) || null,
+        base_address: finalAddress || null,
+        base_latitude: validLat,
+        base_longitude: validLng,
         service_radius_km: parseFloat(serviceRadiusKm) || 25,
         selected_puja_ids: selectedPujaIds,
         selected_temple_ids: selectedTempleIds,
@@ -647,6 +1070,50 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             Enter your legal and ritual name as it should appear on booking records.
           </Text>
 
+          {/* Consecrated Profile Photo Section */}
+          <View style={styles.photoSection}>
+            <VAvatar
+              uri={avatarUrl}
+              name={fullName || profile?.display_name || "Pandit Ji"}
+              size={88}
+              style={styles.avatarBorder}
+            />
+            <View style={styles.photoDetails}>
+              <Text variant="bodyMedium" style={styles.photoHeading}>
+                Consecrated Profile Photo
+              </Text>
+              <Text variant="caption" color={colors.textSecondary} style={styles.photoGuidance}>
+                A clear, respectful photo in traditional attire. Max 25 MB (compressed to high quality).
+              </Text>
+              <TouchableOpacity
+                onPress={handlePickPhoto}
+                disabled={isUploadingPhoto}
+                style={[
+                  styles.photoUploadButton,
+                  { backgroundColor: isDark ? "rgba(255, 153, 51, 0.15)" : colors.surfaceSubtle },
+                ]}
+                activeOpacity={0.7}
+              >
+                {isUploadingPhoto ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <>
+                    <Ionicons name="camera-outline" size={18} color={colors.primary} style={{ marginRight: 6 }} />
+                    <Text variant="caption" color={colors.primary} style={{ fontWeight: "600" }}>
+                      {avatarUrl ? "Change Photo" : "Upload Photo"}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              {photoError ? (
+                <Text variant="caption" color={colors.error} style={{ marginTop: 4 }}>
+                  {photoError}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+          <View style={styles.divider} />
+
           <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
             Full Name (Legal / Diksha Name) *
           </Text>
@@ -657,13 +1124,31 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           />
 
           <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-            Date of Birth (YYYY-MM-DD)
+            {isHi ? "जन्म तिथि (कैलेंडर से चुनें)" : "Date of Birth (Calendar)"}
           </Text>
-          <Input
-            value={dob}
-            onChangeText={setDob}
-            placeholder="1985-06-15"
-          />
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setIsDobPickerVisible(true)}
+            testID="pandit-dob-picker-button"
+            accessibilityRole="button"
+            accessibilityLabel={isHi ? "कैलेंडर से जन्म तिथि चुनें" : "Select date of birth from calendar"}
+          >
+            <View pointerEvents="none">
+              <Input
+                value={dob}
+                editable={false}
+                placeholder={isHi ? "कैलेंडर से जन्म तिथि चुनें" : "Select date of birth from calendar"}
+                rightElement={
+                  <Ionicons
+                    name="calendar-outline"
+                    size={20}
+                    color={colors.primary}
+                    style={{ marginRight: spacing.sm }}
+                  />
+                }
+              />
+            </View>
+          </TouchableOpacity>
 
           <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
             Contact Phone Number
@@ -676,13 +1161,28 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           />
 
           <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-            Email Address
+            {isHi ? "ईमेल पता (खाते से लॉक)" : "Email Address (Locked to Account)"}
           </Text>
           <Input
             value={email}
-            onChangeText={setEmail}
+            editable={false}
+            selectTextOnFocus={false}
             placeholder="panditji@kashiveda.org"
             keyboardType="email-address"
+            style={{ color: colors.textSecondary }}
+            rightElement={
+              <Ionicons
+                name="lock-closed"
+                size={18}
+                color={colors.textSecondary}
+                style={{ marginRight: spacing.sm }}
+              />
+            }
+            helperText={
+              isHi
+                ? "ईमेल आपके प्रमाणित खाते से लॉक है और इसे बदला नहीं जा सकता"
+                : "Email is locked to your authenticated account and cannot be modified"
+            }
           />
         </Card>
       )}
@@ -765,6 +1265,205 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             multiline
             numberOfLines={4}
           />
+
+          {/* Vedic Recitation & Chanting Videos Section */}
+          <View style={styles.divider} />
+          <Text variant="h3" style={[styles.stepHeading, { marginTop: 12 }]}>
+            Vedic Recitation &amp; Chanting Videos
+          </Text>
+          <Text variant="caption" color={colors.textSecondary} style={styles.stepSubheading}>
+            Upload up to 3 authentic recitation videos. These demonstrate your Vedic chanting and ritual prowess to devotees.
+          </Text>
+
+          {/* Fixed limits alert notice */}
+          <View style={[styles.videoNoticeBox, { backgroundColor: isDark ? "rgba(255, 153, 51, 0.08)" : "#FFF8F0", borderColor: isDark ? "rgba(255, 153, 51, 0.3)" : "#FFE0B2" }]}>
+            <Ionicons name="videocam-outline" size={18} color={colors.primary} style={{ marginRight: 8, marginTop: 1 }} />
+            <Text variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
+              <Text variant="caption" style={{ fontWeight: "700", color: colors.primary }}>Limits: </Text>
+              Maximum 3 videos. MP4 format, max 90 seconds, max 45 MB per video (H.264 video / AAC audio recommended).
+            </Text>
+          </View>
+
+          {/* Upload Input & Button (if < 3 videos) */}
+          {profileVideos.length < PANDIT_MAX_VIDEOS ? (
+            <View style={styles.videoUploadForm}>
+              <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
+                Video Title (Recitation name or Sukta) *
+              </Text>
+              <Input
+                value={videoTitleInput}
+                onChangeText={setVideoTitleInput}
+                placeholder="e.g. Rudri Path, Gayatri Chanting, Purusha Sukta"
+              />
+              <TouchableOpacity
+                onPress={handlePickVideo}
+                disabled={isUploadingVideo || !videoTitleInput.trim()}
+                style={[
+                  styles.videoUploadButton,
+                  (!videoTitleInput.trim() || isUploadingVideo) && styles.videoButtonDisabled,
+                ]}
+                activeOpacity={0.7}
+              >
+                {isUploadingVideo ? (
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text variant="captionMedium" color="#FFFFFF">Validating &amp; Uploading MP4...</Text>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <Ionicons name="cloud-upload-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text variant="captionMedium" color="#FFFFFF" style={{ fontWeight: "600" }}>
+                      Select &amp; Upload Video ({profileVideos.length}/{PANDIT_MAX_VIDEOS})
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.videoMaxNotice}>
+              <Ionicons name="checkmark-circle" size={18} color={colors.success} style={{ marginRight: 6 }} />
+              <Text variant="caption" color={colors.success} style={{ fontWeight: "600" }}>
+                Maximum 3 profile videos uploaded ({profileVideos.length}/{PANDIT_MAX_VIDEOS})
+              </Text>
+            </View>
+          )}
+
+          {videoError ? (
+            <Text variant="caption" color={colors.error} style={{ marginTop: 6 }}>
+              {videoError}
+            </Text>
+          ) : null}
+          {pendingRetryVideo ? (
+            <View style={styles.videoRetryBox}>
+              <Text variant="caption" color={colors.warning} style={{ marginBottom: 6 }}>
+                {isHi
+                  ? "वीडियो सुरक्षित रूप से अपलोड हो गया, लेकिन सर्वर सत्यापन समय समाप्त हो गया। बिना दोबारा अपलोड किए पुनः प्रयास करें:"
+                  : "Video uploaded to storage, but server finalization timed out. Tap below to retry finalization without uploading again:"}
+              </Text>
+              <TouchableOpacity
+                onPress={handleRetryFinalizeVideo}
+                disabled={isUploadingVideo}
+                style={[styles.videoRetryButton, isUploadingVideo && styles.videoButtonDisabled]}
+                activeOpacity={0.7}
+              >
+                {isUploadingVideo ? (
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text variant="captionMedium" color="#FFFFFF">Finalizing Video...</Text>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <Ionicons name="refresh-outline" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    <Text variant="captionMedium" color="#FFFFFF" style={{ fontWeight: "600" }}>
+                      Retry Finalizing "{pendingRetryVideo.title}"
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {videoSuccess ? (
+            <Text variant="caption" color={colors.success} style={{ marginTop: 6 }}>
+              {videoSuccess}
+            </Text>
+          ) : null}
+
+          {/* Uploaded Videos List */}
+          {profileVideos.length > 0 && (
+            <View style={styles.videoListContainer}>
+              <Text variant="caption" color={colors.textSecondary} style={[styles.fieldLabel, { marginBottom: 8 }]}>
+                Uploaded Videos ({profileVideos.length})
+              </Text>
+              {profileVideos.some((v) => !v.poster_path) && (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    backgroundColor: isDark ? "rgba(217, 119, 6, 0.15)" : "#FEF3C7",
+                    borderRadius: 10,
+                    padding: 10,
+                    marginBottom: 12,
+                    borderWidth: 1,
+                    borderColor: isDark ? "rgba(217, 119, 6, 0.3)" : "#FDE68A",
+                  }}
+                >
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text variant="caption" color={colors.textPrimary} style={{ fontWeight: "600" }}>
+                      {isBackfillingThumbnails
+                        ? backfillProgressText || "Generating thumbnails..."
+                        : "Missing preview thumbnails"}
+                    </Text>
+                    <Text variant="caption" color={colors.textSecondary} style={{ fontSize: 10 }}>
+                      Generate representative thumbnails for your uploaded chanting videos.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={handleBackfillThumbnails}
+                    disabled={isBackfillingThumbnails}
+                    style={{
+                      backgroundColor: colors.primary,
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 8,
+                      opacity: isBackfillingThumbnails ? 0.6 : 1,
+                    }}
+                  >
+                    <Text variant="caption" color="#FFFFFF" style={{ fontWeight: "700" }}>
+                      {isBackfillingThumbnails ? "Generating..." : "Generate"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {profileVideos.map((vid, idx) => (
+                <View
+                  key={vid.id || idx}
+                  style={[
+                    styles.videoItemCard,
+                    {
+                      backgroundColor: isDark ? "rgba(255, 255, 255, 0.05)" : colors.surfaceSubtle,
+                      borderColor: isDark ? "rgba(255, 255, 255, 0.1)" : colors.borderLight,
+                    },
+                  ]}
+                >
+                  <View style={styles.videoItemHeader}>
+                    <View style={styles.videoItemIcon}>
+                      <Ionicons name="play-circle" size={28} color={colors.primary} />
+                    </View>
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text variant="bodyMedium" style={{ fontWeight: "600" }} numberOfLines={1}>
+                        {vid.title}
+                      </Text>
+                      <View style={styles.videoBadgesRow}>
+                        <View style={styles.videoBadge}>
+                          <Text variant="caption" color={colors.textSecondary} style={styles.badgeText}>
+                            {Math.round(vid.duration_seconds)}s / 90s
+                          </Text>
+                        </View>
+                        <View style={styles.videoBadge}>
+                          <Text variant="caption" color={colors.textSecondary} style={styles.badgeText}>
+                            {(vid.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
+                          </Text>
+                        </View>
+                        <View style={styles.videoBadge}>
+                          <Text variant="caption" color={colors.primary} style={styles.badgeText}>
+                            MP4
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => handleRemoveVideo(vid)}
+                      style={styles.deleteVideoButton}
+                      accessibilityLabel={`Delete ${vid.title}`}
+                    >
+                      <Ionicons name="trash-outline" size={20} color={colors.error} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
         </Card>
       )}
 
@@ -778,44 +1477,35 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             Specify where you conduct in-person rituals and which consecrated Pujas you offer.
           </Text>
 
+          {/* Quick Select Sacred Location Hubs */}
           <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-            Primary Service City *
+            Quick Select Sacred Location Hub (Optional Shortcut)
           </Text>
-          <Input
-            value={primaryCity}
-            onChangeText={setPrimaryCity}
-            placeholder="e.g. Varanasi"
-          />
-
-          <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-            Service Base Location / Street Address *
-          </Text>
-          <Text variant="caption" color={colors.textSecondary} style={styles.stepSubheading}>
-            Customer Home Puja requests are spatially checked against this exact address using PostGIS radius calculations.
-          </Text>
-          <Input
-            value={baseAddress}
-            onChangeText={setBaseAddress}
-            placeholder="e.g. Assi Ghat Road, Bhelupur, Varanasi"
-          />
-
-          <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-            Quick Select Sacred Location Hub
+          <Text variant="caption" color={colors.textTertiary} style={styles.helperText}>
+            Operating near a sacred kshetra? Tap to auto-fill address and verified coordinates.
           </Text>
           <View style={styles.hubsContainer}>
             {SACRED_HUBS.map((hub) => {
               const isSelected =
-                baseAddress.toLowerCase().includes(hub.name.toLowerCase()) ||
-                (parseFloat(baseLatitude) === hub.latitude && parseFloat(baseLongitude) === hub.longitude);
+                isLocationConfirmed &&
+                parseFloat(baseLatitude) === hub.latitude &&
+                parseFloat(baseLongitude) === hub.longitude;
               return (
                 <TouchableOpacity
                   key={hub.name}
                   style={[styles.hubChip, isSelected && styles.hubChipActive]}
                   onPress={() => {
-                    setBaseAddress(hub.address);
+                    setHouseNumber("");
+                    setStreetLocality(hub.address);
+                    setPrimaryCity(hub.city);
+                    setState(hub.state);
+                    setPincode(hub.pincode);
+                    setBaseAddress(`${hub.address}, ${hub.city}`);
                     setBaseLatitude(String(hub.latitude));
                     setBaseLongitude(String(hub.longitude));
-                    setPrimaryCity(hub.city);
+                    setIsLocationConfirmed(true);
+                    setConfirmedAddressLabel(`${hub.name} (${hub.latitude.toFixed(4)}°N, ${hub.longitude.toFixed(4)}°E)`);
+                    setGeocodeError(null);
                   }}
                   activeOpacity={0.7}
                 >
@@ -831,42 +1521,145 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             })}
           </View>
 
-          <View style={styles.coordsRow}>
-            <View style={styles.coordCol}>
+          {/* Address Fields */}
+          <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
+            Primary Service City *
+          </Text>
+          <Input
+            value={primaryCity}
+            onChangeText={handleCityChange}
+            placeholder="e.g. Ghaziabad or Varanasi"
+          />
+
+          <View style={styles.twoColRow}>
+            <View style={styles.colFlex}>
               <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-                Base Latitude (°N) *
+                House / Building No.
               </Text>
               <Input
-                value={baseLatitude}
-                onChangeText={setBaseLatitude}
-                placeholder="e.g. 25.2974"
-                keyboardType="numeric"
+                value={houseNumber}
+                onChangeText={handleHouseNumberChange}
+                placeholder="e.g. Flat 304, Tower B"
               />
             </View>
-            <View style={styles.coordCol}>
+            <View style={styles.colFlex}>
               <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
-                Base Longitude (°E) *
+                Pincode *
               </Text>
               <Input
-                value={baseLongitude}
-                onChangeText={setBaseLongitude}
-                placeholder="e.g. 83.0039"
+                value={pincode}
+                onChangeText={handlePincodeChange}
+                placeholder="e.g. 201014"
                 keyboardType="numeric"
+                maxLength={6}
               />
             </View>
           </View>
 
-          {/* Real-time spatial verification indicator */}
-          {parseFloat(baseLatitude) && parseFloat(baseLongitude) && !isNaN(parseFloat(baseLatitude)) && !isNaN(parseFloat(baseLongitude)) ? (
+          <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
+            Street / Locality / Sector / Colony *
+          </Text>
+          <Input
+            value={streetLocality}
+            onChangeText={handleStreetLocalityChange}
+            placeholder="e.g. Indirapuram, Sector 4 or Assi Ghat Road"
+          />
+
+          <Text variant="caption" color={colors.textSecondary} style={styles.fieldLabel}>
+            State *
+          </Text>
+          <Input
+            value={state}
+            onChangeText={handleStateChange}
+            placeholder="e.g. Uttar Pradesh"
+          />
+
+          {/* Location Action Buttons */}
+          <View style={styles.locationActionButtonsRow}>
+            <TouchableOpacity
+              style={[styles.locationActionBtn, styles.locationActionBtnPrimary]}
+              onPress={handleGeocodeAddress}
+              disabled={isGeocoding}
+              activeOpacity={0.8}
+            >
+              <Text variant="captionMedium" color="#ffffff">
+                {isGeocoding ? "⏳ Verifying..." : "🔍 Verify Address"}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.locationActionBtn, styles.locationActionBtnSecondary]}
+              onPress={() => setMapModalVisible(true)}
+              activeOpacity={0.8}
+            >
+              <Text variant="captionMedium" color={colors.primary}>
+                🗺️ Pin on Map
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.locationActionBtn, styles.locationActionBtnSecondary]}
+              onPress={handleUseCurrentLocation}
+              disabled={isGeocoding}
+              activeOpacity={0.8}
+            >
+              <Text variant="captionMedium" color={colors.primary}>
+                📍 Use GPS
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Geocoding / Location Feedback Status */}
+          {isGeocoding && (
+            <View style={styles.geoInfoCard}>
+              <View style={styles.geoLoadingRow}>
+                <ActivityIndicator size="small" color="#0284c7" />
+                <Text variant="captionMedium" color="#0369a1" style={styles.geoLoadingText}>
+                  Resolving operational coordinates via OpenStreetMap Nominatim...
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {!isGeocoding && isLocationConfirmed && baseLatitude && baseLongitude && (
             <View style={styles.geoValidCard}>
-              <Text variant="captionMedium" color="#15803d">
-                ✓ Spatial Anchor Configured: PostGIS service coverage active around ({parseFloat(baseLatitude).toFixed(4)}°, {parseFloat(baseLongitude).toFixed(4)}°) up to {serviceRadiusKm || 25} km.
+              <View style={styles.validHeaderRow}>
+                <Text variant="bodyMedium" color="#15803d" style={styles.validTitle}>
+                  ✓ Operational Location Confirmed
+                </Text>
+                <View style={styles.badgeSuccess}>
+                  <Text variant="caption" color="#15803d" style={styles.badgeSuccessText}>
+                    VERIFIED
+                  </Text>
+                </View>
+              </View>
+              <Text variant="caption" color="#166534" style={styles.validCoordsText}>
+                {`Coordinates: ${parseFloat(baseLatitude).toFixed(4)}°N, ${parseFloat(baseLongitude).toFixed(4)}°E`}
+              </Text>
+              <Text variant="caption" color="#166534" numberOfLines={2}>
+                {`Location: ${confirmedAddressLabel || getFormattedBaseAddress()}`}
+              </Text>
+              <Text variant="caption" color="#15803d" style={styles.validRadiusText}>
+                {`PostGIS Home Puja coverage active within ${serviceRadiusKm || 25} km radius.`}
               </Text>
             </View>
-          ) : (
+          )}
+
+          {!isGeocoding && geocodeError && (
             <View style={styles.geoWarningCard}>
-              <Text variant="captionMedium" color="#b45309">
-                ⚠️ Operational coordinates required. Mere city names do not configure geospatial service boundaries.
+              <Text variant="captionMedium" color="#b45309" style={styles.warningTitle}>
+                ⚠️ Address Verification Needed
+              </Text>
+              <Text variant="caption" color="#92400e" style={styles.warningBody}>
+                {geocodeError}
+              </Text>
+            </View>
+          )}
+
+          {!isGeocoding && !isLocationConfirmed && !geocodeError && (
+            <View style={styles.geoNeutralCard}>
+              <Text variant="caption" color={colors.textSecondary}>
+                ℹ️ Operational coordinates are required for PostGIS Home Puja matching. Enter your address and tap "Verify Address", "Pin on Map", or "Use GPS".
               </Text>
             </View>
           )}
@@ -1250,13 +2043,15 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             <View style={styles.summaryRow}>
               <Text variant="caption" color={colors.textSecondary}>Service Base Location:</Text>
               <Text variant="bodyMedium" numberOfLines={2} style={styles.summaryValueRight}>
-                {baseAddress || "Not specified"}
+                {getFormattedBaseAddress() || "Not specified"}
               </Text>
             </View>
             <View style={styles.summaryRow}>
               <Text variant="caption" color={colors.textSecondary}>Coordinates:</Text>
               <Text variant="bodyMedium">
-                {baseLatitude && baseLongitude ? `${parseFloat(baseLatitude).toFixed(4)}°N, ${parseFloat(baseLongitude).toFixed(4)}°E` : "None"}
+                {isLocationConfirmed && baseLatitude && baseLongitude
+                  ? `✓ ${parseFloat(baseLatitude).toFixed(4)}°N, ${parseFloat(baseLongitude).toFixed(4)}°E`
+                  : "Not Confirmed"}
               </Text>
             </View>
             <View style={styles.summaryRow}>
@@ -1314,6 +2109,14 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             <View style={styles.summaryRow}>
               <Text variant="caption" color={colors.textSecondary}>Documents:</Text>
               <Text variant="bodyMedium">{documents.length} Files Attached</Text>
+            </View>
+            <View style={styles.summaryRow}>
+              <Text variant="caption" color={colors.textSecondary}>Profile Photo:</Text>
+              <Text variant="bodyMedium">{avatarUrl ? "✓ Uploaded" : "Not Provided"}</Text>
+            </View>
+            <View style={styles.summaryRow}>
+              <Text variant="caption" color={colors.textSecondary}>Chanting Videos:</Text>
+              <Text variant="bodyMedium">{profileVideos.length} / 3 Uploaded</Text>
             </View>
           </View>
 
@@ -1376,6 +2179,47 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           {isSaving ? "Saving..." : "Save Draft & Resume Later"}
         </Text>
       </TouchableOpacity>
+
+      {/* Interactive Map Picker Modal */}
+      <LocationMapPickerModal
+        visible={mapModalVisible}
+        onClose={() => setMapModalVisible(false)}
+        onConfirmLocation={handleMapLocationSelect}
+        initialLatitude={baseLatitude ? parseFloat(baseLatitude) : null}
+        initialLongitude={baseLongitude ? parseFloat(baseLongitude) : null}
+        initialAddress={confirmedAddressLabel || getFormattedBaseAddress()}
+        initialCity={primaryCity}
+        onRequestCurrentLocation={async () => {
+          const loc = await requestCurrentLocation();
+          if (loc && loc.latitude && loc.longitude) {
+            return {
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+              city: loc.city,
+              locality: loc.locality,
+              state: loc.state,
+              pincode: loc.pincode,
+              formattedAddress: loc.formattedAddress || `${loc.city || ""}`,
+            };
+          }
+          return null;
+        }}
+      />
+
+      {/* Date of Birth Calendar Picker Modal */}
+      <DatePickerModal
+        isVisible={isDobPickerVisible}
+        selectedDate={dob}
+        onSelectDate={(newDate) => setDob(newDate)}
+        onClose={() => setIsDobPickerVisible(false)}
+        maxDate={maxDobDate}
+        minDate="1940-01-01"
+        initialViewDate={dob || defaultAdultDob}
+        title={isHi ? "जन्म तिथि चुनें" : "Select Date of Birth"}
+        subtitle={isHi ? "अपनी जन्म तिथि का चयन करें" : "Choose your date of birth"}
+        hideLegend={true}
+        testID="pandit-dob-modal"
+      />
     </ScreenContainer>
   );
 };
@@ -1678,5 +2522,222 @@ const styles = StyleSheet.create({
     borderRadius: radius.xs,
     padding: spacing.sm,
     marginVertical: spacing.xs,
+  },
+  twoColRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+  },
+  colFlex: {
+    flex: 1,
+  },
+  helperText: {
+    marginBottom: spacing.xs,
+    fontSize: 11,
+  },
+  locationActionButtonsRow: {
+    flexDirection: "row",
+    gap: spacing.xs,
+    marginVertical: spacing.sm,
+  },
+  locationActionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: radius.xs,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: spacing.xs,
+  },
+  locationActionBtnPrimary: {
+    backgroundColor: colors.primary,
+  },
+  locationActionBtnSecondary: {
+    backgroundColor: "#f1f5f9",
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  geoInfoCard: {
+    backgroundColor: "#f0f9ff",
+    borderColor: "#bae6fd",
+    borderWidth: 1,
+    borderRadius: radius.xs,
+    padding: spacing.sm,
+    marginVertical: spacing.xs,
+  },
+  geoLoadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  geoLoadingText: {
+    flex: 1,
+  },
+  geoNeutralCard: {
+    backgroundColor: "#f8fafc",
+    borderColor: "#e2e8f0",
+    borderWidth: 1,
+    borderRadius: radius.xs,
+    padding: spacing.sm,
+    marginVertical: spacing.xs,
+  },
+  validHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: spacing.xxs,
+  },
+  validTitle: {
+    fontWeight: "700",
+  },
+  validCoordsText: {
+    fontWeight: "600",
+    marginBottom: 2,
+  },
+  validRadiusText: {
+    marginTop: spacing.xxs,
+    fontWeight: "500",
+  },
+  badgeSuccess: {
+    backgroundColor: "#dcfce7",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  badgeSuccessText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  warningTitle: {
+    fontWeight: "700",
+    marginBottom: 2,
+  },
+  warningBody: {
+    lineHeight: 16,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: colors.borderLight,
+    marginVertical: spacing.md,
+  },
+  photoSection: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: spacing.md,
+    marginTop: spacing.xs,
+  },
+  avatarBorder: {
+    borderWidth: 2,
+    borderColor: colors.primary,
+  },
+  photoDetails: {
+    flex: 1,
+    marginLeft: spacing.md,
+  },
+  photoHeading: {
+    fontWeight: "700",
+    marginBottom: 2,
+  },
+  photoGuidance: {
+    marginBottom: spacing.xs,
+    lineHeight: 16,
+  },
+  photoUploadButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  videoNoticeBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  videoUploadForm: {
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  videoUploadButton: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.sm,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  videoButtonDisabled: {
+    opacity: 0.5,
+  },
+  videoRetryBox: {
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.warning || "#F59E0B",
+    backgroundColor: "rgba(245, 158, 11, 0.08)",
+  },
+  videoRetryButton: {
+    backgroundColor: colors.primary,
+    borderRadius: radius.sm,
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  videoMaxNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: spacing.sm,
+    backgroundColor: "#F0FDF4",
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: "#DCFCE7",
+    marginVertical: spacing.xs,
+  },
+  videoListContainer: {
+    marginTop: spacing.sm,
+  },
+  videoItemCard: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    padding: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  videoItemHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  videoItemIcon: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  videoBadgesRow: {
+    flexDirection: "row",
+    gap: spacing.xs,
+    marginTop: 4,
+  },
+  videoBadge: {
+    backgroundColor: "rgba(0, 0, 0, 0.05)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  deleteVideoButton: {
+    padding: spacing.xs,
+    marginLeft: spacing.xs,
   },
 });

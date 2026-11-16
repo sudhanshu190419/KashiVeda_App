@@ -9,6 +9,12 @@ import {
   SamagriPackage,
   ServiceMode,
 } from "../types/discovery.ts";
+import {
+  logHomePujaTrace,
+  maskPincode,
+  roundCoord,
+  shortenId,
+} from "../../booking/utils/homePujaTrace.ts";
 
 export interface FetchPujaServicesOptions {
   categoryId?: string;
@@ -26,6 +32,10 @@ export interface FetchPanditsOptions {
   templeId?: string;
   limit?: number;
   offset?: number;
+  bookingEligibleOnly?: boolean;
+  city?: string;
+  pincode?: string;
+  traceId?: string;
 }
 
 /**
@@ -222,9 +232,12 @@ export const discoveryService = {
       templeId,
       limit = 20,
       offset = 0,
+      bookingEligibleOnly,
+      city,
+      pincode,
     } = options;
 
-    const { data, error } = await supabase.rpc("get_customer_pandits", {
+    const rpcParams: Record<string, any> = {
       p_service_mode: serviceMode || null,
       p_latitude: latitude || null,
       p_longitude: longitude || null,
@@ -232,28 +245,100 @@ export const discoveryService = {
       p_limit: limit,
       p_offset: offset,
       p_temple_id: templeId || null,
+    };
+
+    if (bookingEligibleOnly !== undefined) {
+      rpcParams.p_booking_eligible_only = bookingEligibleOnly;
+    }
+    if (city !== undefined) {
+      rpcParams.p_city = city || null;
+    }
+    if (pincode !== undefined) {
+      rpcParams.p_pincode = pincode || null;
+    }
+
+    const traceId = options.traceId || null;
+
+    logHomePujaTrace("DISCOVERY_RPC_PRE_CALL", {
+      traceId,
+      rpcName: "get_customer_pandits",
+      p_service_mode: rpcParams.p_service_mode,
+      p_puja_service_id: shortenId(rpcParams.p_puja_service_id),
+      p_latitude: roundCoord(rpcParams.p_latitude),
+      p_longitude: roundCoord(rpcParams.p_longitude),
+      p_city: rpcParams.p_city,
+      hasPincode: !!rpcParams.p_pincode,
+      p_pincode: maskPincode(rpcParams.p_pincode),
+      p_limit: rpcParams.p_limit,
+      p_offset: rpcParams.p_offset,
+      p_temple_id: shortenId(rpcParams.p_temple_id),
+      p_booking_eligible_only: rpcParams.p_booking_eligible_only ?? false,
     });
 
+    const { data, error } = await supabase.rpc("get_customer_pandits", rpcParams);
+
     if (error) {
+      logHomePujaTrace("DISCOVERY_RPC_ERROR", {
+        traceId,
+        rpcName: "get_customer_pandits",
+        errorMessage: error.message,
+        errorCode: (error as any).code || null,
+        errorDetails: (error as any).details || null,
+      });
       throw new Error(`Failed to fetch pandit directory: ${error.message}`);
     }
 
-    return (data as PanditSummary[]) || [];
+    const pandits = (data as PanditSummary[]) || [];
+
+    logHomePujaTrace("DISCOVERY_RPC_SUCCESS", {
+      traceId,
+      rpcName: "get_customer_pandits",
+      returnedCount: pandits.length,
+      returnedPanditIds: pandits.map((p) => shortenId(p.id)),
+      returnedCities: pandits.map((p) => p.city || "null"),
+      returnedNames: pandits.map((p) => p.display_name),
+      isListEmpty: pandits.length === 0,
+    });
+
+    return pandits;
   },
 
   /**
    * Fetch pandit details including their ritual offerings and published reviews.
+   * Uses authoritative get_customer_pandit_detail RPC when available, falling back
+   * seamlessly if running against a database before migration 063.
+   *
+   * Profile videos are intentionally NOT fetched here: they require storage
+   * signing and must never delay the basic profile. Callers load them separately
+   * via fetchPanditVideos().
    */
   async fetchPanditDetail(panditId: string): Promise<{
     pandit: PanditSummary | null;
     offerings: PanditPujaOffering[];
     reviews: Review[];
   }> {
-    // 1. Fetch pandit summary via get_customer_pandits
+    try {
+      const { data, error } = await supabase.rpc("get_customer_pandit_detail", {
+        p_pandit_id: panditId,
+      });
+
+      if (!error && data && data.pandit) {
+        const panditObj = data.pandit as PanditSummary;
+        return {
+          pandit: panditObj,
+          offerings: (data.offerings as unknown as PanditPujaOffering[]) || [],
+          reviews: (data.reviews as unknown as Review[]) || [],
+        };
+      }
+    } catch {
+      // Gracefully fall back to multi-query approach
+    }
+
+    // Fallback: Fetch pandit summary via get_customer_pandits
     const pandits = await this.fetchPandits({ limit: 50 });
     const pandit = pandits.find((p) => p.id === panditId) || null;
 
-    // 2. Fetch specific puja offerings configured by this pandit
+    // Fetch specific puja offerings configured by this pandit
     const { data: offeringsData, error: offeringsErr } = await supabase
       .from("pandit_puja_services")
       .select(`
@@ -276,7 +361,7 @@ export const discoveryService = {
       console.warn("Could not load pandit offerings:", offeringsErr.message);
     }
 
-    // 3. Fetch published reviews for this pandit
+    // Fetch published reviews for this pandit
     let reviewsList: Review[] = [];
     try {
       const { data: rpcData, error: rpcErr } = await supabase.rpc("get_public_pandit_reviews", {
@@ -314,7 +399,8 @@ export const discoveryService = {
             comment: r.comment,
             visibility_status: r.visibility_status,
             created_at: r.created_at,
-            reviewer_label: "Verified Devotee",
+            reviewer_label: r.reviewer_label || "Verified Devotee",
+            reviewer_name: r.reviewer_name || (r.reviewer_label && r.reviewer_label !== "Verified Devotee" ? r.reviewer_label : undefined),
             service_mode: r.booking?.service_mode,
             puja_name: r.booking?.puja_service?.name,
           }));
@@ -329,6 +415,89 @@ export const discoveryService = {
       offerings: (offeringsData as unknown as PanditPujaOffering[]) || [],
       reviews: reviewsList,
     };
+  },
+
+  /**
+   * Fetch public profile videos for a Pandit, generating short-lived signed URLs from pandit-videos bucket.
+   */
+  async fetchPanditVideos(panditId: string): Promise<any[]> {
+    if (!panditId) return [];
+
+    try {
+      // 1. Try authoritative RPC
+      const { data, error } = await supabase.rpc("get_public_pandit_videos", {
+        p_pandit_id: panditId,
+      });
+
+      let rawVideos = data;
+
+      // 2. Fallback to direct table query if RPC not yet deployed or available
+      if (error || !rawVideos) {
+        const { data: tableData } = await supabase
+          .from("pandit_profile_videos")
+          .select("*")
+          .eq("pandit_id", panditId)
+          .order("display_order", { ascending: true })
+          .order("created_at", { ascending: true });
+        rawVideos = tableData;
+      }
+
+      if (!rawVideos || !Array.isArray(rawVideos) || rawVideos.length === 0) {
+        return [];
+      }
+
+      // 3. Resolve signed URLs for private streaming
+      const videoItems = await Promise.all(
+        rawVideos.map(async (v: any) => {
+          let signedUrl: string | undefined = undefined;
+          if (v.storage_path) {
+            try {
+              const { data: signData } = await supabase.storage
+                .from("pandit-videos")
+                .createSignedUrl(v.storage_path, 3600);
+              signedUrl = signData?.signedUrl || undefined;
+            } catch {
+              // ignore
+            }
+          }
+
+          let posterUrl: string | undefined = undefined;
+          if (v.poster_path) {
+            try {
+              const { data: signPoster } = await supabase.storage
+                .from("pandit-videos")
+                .createSignedUrl(v.poster_path, 3600);
+              posterUrl = signPoster?.signedUrl || undefined;
+            } catch {
+              // ignore
+            }
+          }
+
+          const durSecs = Math.round(Number(v.duration_seconds) || 0);
+          const mins = Math.floor(durSecs / 60);
+          const secs = durSecs % 60;
+          const durationLabel = `${mins < 10 ? "0" : ""}${mins}:${secs < 10 ? "0" : ""}${secs}`;
+          const hasPosterPath = Boolean(v.poster_path && String(v.poster_path).trim().length > 0);
+          const posterSignError = hasPosterPath && !posterUrl;
+
+          return {
+            id: v.id,
+            title: v.title || "Vedic Chanting",
+            durationLabel,
+            durationSeconds: durSecs,
+            videoUrl: signedUrl,
+            posterUrl,
+            hasPosterPath,
+            posterSignError,
+          };
+        })
+      );
+
+      return videoItems;
+    } catch (err: any) {
+      console.warn("Could not load pandit videos:", err?.message);
+      return [];
+    }
   },
 
   /**
@@ -378,7 +547,8 @@ export const discoveryService = {
       comment: r.comment,
       visibility_status: r.visibility_status,
       created_at: r.created_at,
-      reviewer_label: "Verified Devotee",
+      reviewer_label: r.reviewer_label || "Verified Devotee",
+      reviewer_name: r.reviewer_name || (r.reviewer_label && r.reviewer_label !== "Verified Devotee" ? r.reviewer_label : undefined),
       service_mode: r.booking?.service_mode,
       puja_name: r.booking?.puja_service?.name,
     }));

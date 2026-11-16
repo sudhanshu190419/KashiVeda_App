@@ -1,8 +1,9 @@
 // src/features/kundli/free/screens/FreeKundliWizardScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Pressable,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -17,12 +18,19 @@ import {
   VButton,
   VBadge,
   VInput,
+  DatePickerModal,
+  TimePickerModal,
+  Ionicons,
 } from "../../../../shared/components/index.ts";
 import { useTheme, getDevanagariLineHeight } from "../../../../shared/theme/index.ts";
 import { useLanguage } from "../../../../shared/i18n/index.ts";
 import { CustomerStackParamList } from "../../../../shared/types/navigation.ts";
 import { CityLocation, resolveCityLocation, searchCities } from "../data/indianCities.ts";
 import { freeKundliService } from "../services/freeKundliService.ts";
+import {
+  formatDisplayDate,
+  formatDisplayTime,
+} from "../../utils/kundliFormatters.ts";
 
 type NavigationProp = NativeStackNavigationProp<CustomerStackParamList, "FreeKundliWizard">;
 
@@ -40,8 +48,19 @@ export const FreeKundliWizardScreen: React.FC = () => {
   const [citySuggestions, setCitySuggestions] = useState<CityLocation[]>([]);
   const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
 
+  const [isDatePickerVisible, setIsDatePickerVisible] = useState<boolean>(false);
+  const [isTimePickerVisible, setIsTimePickerVisible] = useState<boolean>(false);
+
   const [loading, setLoading] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const todayStr = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }, []);
 
   const handleCityChange = (text: string) => {
     setCityQuery(text);
@@ -228,21 +247,63 @@ export const FreeKundliWizardScreen: React.FC = () => {
           onChangeText={setName}
         />
 
-        <VInput
-          label="Date of Birth *"
-          placeholder="YYYY-MM-DD (e.g. 1995-08-15)"
-          value={dateOfBirth}
-          onChangeText={setDateOfBirth}
-          autoCapitalize="none"
-        />
+        {/* Native Date of Birth Picker Field */}
+        <Pressable
+          onPress={() => setIsDatePickerVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={isHi ? "जन्म तिथि चुनें" : "Select date of birth"}
+          testID="free-kundli-dob-trigger"
+        >
+          <View pointerEvents="none">
+            <VInput
+              label={isHi ? "जन्म तिथि *" : "Date of Birth *"}
+              placeholder={
+                isHi
+                  ? "जन्म तिथि चुनें (उदा. 15 अगस्त 1995)"
+                  : "Select Date of Birth (e.g. 15 August 1995)"
+              }
+              value={formatDisplayDate(dateOfBirth, isHi)}
+              onChangeText={setDateOfBirth}
+              editable={false}
+              trailingIcon={
+                <Ionicons
+                  name="calendar-outline"
+                  size={20}
+                  color={colors.brandPrimary}
+                />
+              }
+            />
+          </View>
+        </Pressable>
 
-        <VInput
-          label="Time of Birth (24-Hour) *"
-          placeholder="HH:MM (e.g. 14:30 for 2:30 PM)"
-          value={timeOfBirth}
-          onChangeText={setTimeOfBirth}
-          autoCapitalize="none"
-        />
+        {/* Native Time of Birth Picker Field */}
+        <Pressable
+          onPress={() => setIsTimePickerVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel={isHi ? "जन्म समय चुनें" : "Select time of birth"}
+          testID="free-kundli-tob-trigger"
+        >
+          <View pointerEvents="none">
+            <VInput
+              label={isHi ? "जन्म समय *" : "Time of Birth *"}
+              placeholder={
+                isHi
+                  ? "जन्म समय चुनें (उदा. 02:30 PM)"
+                  : "Select Time of Birth (e.g. 02:30 PM)"
+              }
+              value={formatDisplayTime(timeOfBirth)}
+              onChangeText={setTimeOfBirth}
+              editable={false}
+              trailingIcon={
+                <Ionicons
+                  name="time-outline"
+                  size={20}
+                  color={colors.brandPrimary}
+                />
+              }
+            />
+          </View>
+        </Pressable>
 
         <VInput
           label="Place of Birth *"
@@ -325,6 +386,38 @@ export const FreeKundliWizardScreen: React.FC = () => {
           </View>
         ) : null}
       </VCard>
+
+      {/* Native Date Picker Modal */}
+      <DatePickerModal
+        isVisible={isDatePickerVisible}
+        selectedDate={dateOfBirth}
+        onSelectDate={(newDate) => {
+          setDateOfBirth(newDate);
+          setIsDatePickerVisible(false);
+        }}
+        onClose={() => setIsDatePickerVisible(false)}
+        minDate="1920-01-01"
+        maxDate={todayStr}
+        initialViewDate={dateOfBirth || "1995-01-01"}
+        title={isHi ? "जन्म तिथि चुनें" : "Select Date of Birth"}
+        subtitle={isHi ? "वैदिक जन्म कुण्डली गणना" : "Vedic birth horoscope calculation"}
+        hideLegend={true}
+        testID="free-kundli-dob-modal"
+      />
+
+      {/* Native Time Picker Modal */}
+      <TimePickerModal
+        isVisible={isTimePickerVisible}
+        selectedTime={timeOfBirth ? timeOfBirth.slice(0, 5) : "12:00"}
+        onSelectTime={(newTime) => {
+          const formatted = newTime.length === 5 ? `${newTime}:00` : newTime;
+          setTimeOfBirth(formatted);
+          setIsTimePickerVisible(false);
+        }}
+        onClose={() => setIsTimePickerVisible(false)}
+        title={isHi ? "जन्म समय चुनें" : "Select Time of Birth"}
+        testID="free-kundli-tob-modal"
+      />
     </ScreenWrapper>
   );
 };

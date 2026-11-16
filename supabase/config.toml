@@ -426,5 +426,20 @@ verify_jwt = true
 [functions.execute-razorpay-refund]
 verify_jwt = false
 
+[functions.verify-payment-order]
+verify_jwt = true
+
 [functions.calculate-free-kundli]
+verify_jwt = true
+
+[functions.process-webhook-events]
+verify_jwt = false
+
+[functions.reconcile-payment-orders]
+verify_jwt = false
+
+[functions.close-expired-live-sessions]
+verify_jwt = false
+
+[functions.finalize-pandit-video]
 verify_jwt = true

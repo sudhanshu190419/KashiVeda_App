@@ -1,10 +1,10 @@
 // src/features/discovery/components/PujaCard.tsx
 import React, { useState } from "react";
-import { Image, Platform, StyleSheet, TouchableOpacity, View } from "react-native";
-import { Card, Text } from "../../../shared/components/ui/index.ts";
-import { colors, radius, spacing } from "../../../shared/theme/index.ts";
+import { Image, StyleSheet, TouchableOpacity, View } from "react-native";
+import { Text } from "../../../shared/components/ui/index.ts";
+import { Ionicons } from "../../../shared/components/icons/index.ts";
+import { useLanguage } from "../../../shared/i18n/index.ts";
 import { PujaService } from "../types/discovery.ts";
-import { MaterialCommunityIcons } from "../../../shared/components/icons/index.ts";
 
 interface PujaCardProps {
   puja: PujaService;
@@ -14,11 +14,22 @@ interface PujaCardProps {
   testID?: string;
 }
 
-const SERIF_FONT = Platform.select({
-  ios: "Georgia",
-  android: "serif",
-  default: "serif",
-});
+const LOCAL_PUJA_IMAGES: Record<string, any> = {
+  griha: require("../../../shared/assets/images/pujas/puja_griha.png"),
+  vastu: require("../../../shared/assets/images/pujas/puja_griha.png"),
+  havan: require("../../../shared/assets/images/pujas/puja_griha.png"),
+  rudra: require("../../../shared/assets/images/pujas/puja_rudrabhishek.png"),
+  shiva: require("../../../shared/assets/images/pujas/puja_rudrabhishek.png"),
+  mahamrityunjaya: require("../../../shared/assets/images/pujas/puja_rudrabhishek.png"),
+  lakshmi: require("../../../shared/assets/images/pujas/puja_lakshmi.png"),
+  dhan: require("../../../shared/assets/images/pujas/puja_lakshmi.png"),
+  ganesh: require("../../../shared/assets/images/pujas/puja_ganesh.png"),
+  vinayak: require("../../../shared/assets/images/pujas/puja_ganesh.png"),
+  satyanarayan: require("../../../shared/assets/images/pujas/puja_satyanarayan.png"),
+  katha: require("../../../shared/assets/images/pujas/puja_satyanarayan.png"),
+  navgrah: require("../../../shared/assets/images/pujas/puja_navgraha.png"),
+  shanti: require("../../../shared/assets/images/pujas/puja_navgraha.png"),
+};
 
 export const DEFAULT_PUJA_IMAGES: Record<string, string> = {
   rudra: "https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=600&h=300&q=80",
@@ -32,6 +43,85 @@ export const DEFAULT_PUJA_IMAGES: Record<string, string> = {
   vastu: "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=600&h=300&q=80",
 };
 
+export const DEFAULT_PUJA_BENEFITS: Record<string, { en: string; hi: string }> = {
+  griha: {
+    en: "For peace and positivity in home",
+    hi: "घर में सुख, शांति एवं सकारात्मक ऊर्जा हेतु",
+  },
+  vastu: {
+    en: "For peace and positivity in home",
+    hi: "वास्तु दोष निवारण एवं सकारात्मकता हेतु",
+  },
+  rudra: {
+    en: "For health, protection and removal of obstacles",
+    hi: "आरोग्य, सुरक्षा एवं बाधा निवारण हेतु",
+  },
+  shiva: {
+    en: "For health, protection and removal of obstacles",
+    hi: "आरोग्य, सुरक्षा एवं बाधा निवारण हेतु",
+  },
+  mahamrityunjaya: {
+    en: "For health, protection and removal of obstacles",
+    hi: "आरोग्य, सुरक्षा एवं बाधा निवारण हेतु",
+  },
+  lakshmi: {
+    en: "For wealth, prosperity and financial growth",
+    hi: "धन, समृद्धि एवं आर्थिक उन्नति हेतु",
+  },
+  dhan: {
+    en: "For wealth, prosperity and financial growth",
+    hi: "धन, समृद्धि एवं आर्थिक उन्नति हेतु",
+  },
+  ganesh: {
+    en: "For success in new beginnings",
+    hi: "नए कार्यों में विघ्नहरण एवं सफलता हेतु",
+  },
+  vinayak: {
+    en: "For success in new beginnings",
+    hi: "नए कार्यों में विघ्नहरण एवं सफलता हेतु",
+  },
+  satyanarayan: {
+    en: "For overall well-being and family harmony",
+    hi: "पारिवारिक सुख-शांति एवं मंगल कल्याण हेतु",
+  },
+  katha: {
+    en: "For overall well-being and family harmony",
+    hi: "पारिवारिक सुख-शांति एवं मंगल कल्याण हेतु",
+  },
+  navgrah: {
+    en: "For peace from planetary doshas",
+    hi: "नवग्रह शांति एवं ग्रह दोष निवारण हेतु",
+  },
+  shanti: {
+    en: "For peace from planetary doshas",
+    hi: "नवग्रह शांति एवं ग्रह दोष निवारण हेतु",
+  },
+};
+
+export function resolvePujaBenefit(puja: Partial<PujaService>, isHi = false): string {
+  if (puja.description && puja.description.trim().length > 0) {
+    return puja.description;
+  }
+  const nameLower = (puja.name || "").toLowerCase();
+  for (const [key, val] of Object.entries(DEFAULT_PUJA_BENEFITS)) {
+    if (nameLower.includes(key)) {
+      return isHi ? val.hi : val.en;
+    }
+  }
+  return isHi ? "वैदिक विधि-विधान अनुसार सुख-समृद्धि हेतु" : "For divine blessings and spiritual harmony";
+}
+
+export function resolvePujaDuration(puja: Partial<PujaService>): number {
+  if (puja.default_duration_minutes && puja.default_duration_minutes > 0) {
+    return puja.default_duration_minutes;
+  }
+  const nameLower = (puja.name || "").toLowerCase();
+  if (nameLower.includes("satyanarayan") || nameLower.includes("katha")) return 120;
+  if (nameLower.includes("rudra") || nameLower.includes("shiva") || nameLower.includes("navgrah") || nameLower.includes("shanti")) return 90;
+  if (nameLower.includes("ganesh") || nameLower.includes("vinayak")) return 45;
+  return 60;
+}
+
 export function resolvePujaImage(puja: PujaService, customImage?: string): string {
   if (customImage) return customImage;
   const nameLower = (puja.name || "").toLowerCase();
@@ -43,6 +133,19 @@ export function resolvePujaImage(puja: PujaService, customImage?: string): strin
   return DEFAULT_PUJA_IMAGES.rudra;
 }
 
+export function getPujaImageSource(puja: Partial<PujaService>, customImage?: string): any {
+  if (customImage && (customImage.startsWith("http") || customImage.startsWith("file:"))) {
+    return { uri: customImage };
+  }
+  const nameLower = (puja.name || "").toLowerCase();
+  for (const [key, asset] of Object.entries(LOCAL_PUJA_IMAGES)) {
+    if (nameLower.includes(key)) {
+      return asset;
+    }
+  }
+  return { uri: resolvePujaImage(puja as PujaService, customImage) };
+}
+
 export const PujaCard: React.FC<PujaCardProps> = ({
   puja,
   onPress,
@@ -51,237 +154,150 @@ export const PujaCard: React.FC<PujaCardProps> = ({
   testID,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const resolvedUrl = resolvePujaImage(puja, imageUrl);
-  const isHomeOnly =
-    puja.allowed_modes?.length === 1 && puja.allowed_modes[0] === "home";
-  const duration = puja.default_duration_minutes || 60;
-  const categoryLabel =
-    puja.category?.name?.toUpperCase() || "VEDIC PUJA";
+  const { language } = useLanguage();
+  const isHi = language === "hi";
+
+  const imageSource = getPujaImageSource(puja, imageUrl);
+  const duration = resolvePujaDuration(puja);
+  const benefitText = resolvePujaBenefit(puja, isHi);
+
+  const handlePress = () => {
+    if (onPress) {
+      onPress();
+    } else if (onBookPress) {
+      onBookPress();
+    }
+  };
 
   return (
     <TouchableOpacity
-      onPress={onPress}
+      onPress={handlePress}
       activeOpacity={0.85}
-      style={styles.touchable}
+      style={styles.card}
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={`View ${puja.name}`}
     >
-      <Card style={styles.card}>
-        {/* Top Horizontal Banner Image (Design A) */}
-        <View style={styles.bannerContainer}>
-          {!imgFailed ? (
-            <Image
-              source={{ uri: resolvedUrl }}
-              style={styles.bannerImage}
-              resizeMode="cover"
-              onError={() => setImgFailed(true)}
-            />
-          ) : (
-            <View style={styles.bannerFallback}>
-              <MaterialCommunityIcons
-                name="temple-hindu"
-                size={40}
-                color={colors.primary}
-                style={{ opacity: 0.4 }}
-              />
-            </View>
-          )}
-
-          {/* Floating Category Badge */}
-          <View style={styles.badgeRow}>
-            <View style={styles.categoryBadge}>
-              <Text variant="overline" color={colors.primary} style={styles.badgeText}>
-                {categoryLabel}
-              </Text>
-            </View>
-            {isHomeOnly ? (
-              <View style={styles.homeOnlyBadge}>
-                <Text variant="overline" color={colors.primary} style={styles.badgeText}>
-                  HOME ONLY
-                </Text>
-              </View>
-            ) : null}
+      {/* 1. Left: Puja Thumbnail Image */}
+      <View style={styles.thumbnailContainer}>
+        {!imgFailed ? (
+          <Image
+            source={imageSource}
+            style={styles.thumbnailImage}
+            resizeMode="cover"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <View style={styles.thumbnailFallback}>
+            <Ionicons name="flame-outline" size={26} color="#C85A17" />
           </View>
-        </View>
+        )}
+      </View>
 
-        {/* Card Body */}
-        <View style={styles.body}>
-          <Text
-            variant="h3"
-            style={[
-              styles.title,
-              {
-                fontFamily: SERIF_FONT,
-                fontSize: 18,
-                fontWeight: "600",
-              },
-            ]}
-            numberOfLines={1}
-          >
-            {puja.name}
+      {/* 2. Middle: Content Column */}
+      <View style={styles.contentColumn}>
+        <Text style={styles.title} numberOfLines={1}>
+          {puja.name}
+        </Text>
+
+        <Text style={styles.benefitText} numberOfLines={1} ellipsizeMode="tail">
+          {benefitText}
+        </Text>
+
+        <View style={styles.durationPill}>
+          <Ionicons name="time-outline" size={13} color="#9A5928" style={styles.durationIcon} />
+          <Text style={styles.durationText}>
+            {duration} {isHi ? "मिनट" : "mins"}
           </Text>
-
-          {/* Metadata & 48dp Action Row */}
-          <View style={styles.footerRow}>
-            <View style={styles.metadataWrap}>
-              <View style={styles.metaItem}>
-                <MaterialCommunityIcons
-                  name="clock-outline"
-                  size={15}
-                  color={colors.primary}
-                  style={styles.metaIcon}
-                />
-                <Text variant="caption" color={colors.textSecondary}>
-                  {duration} mins
-                </Text>
-              </View>
-              <View style={styles.metaDot} />
-              <View style={styles.metaItem}>
-                <MaterialCommunityIcons
-                  name="account-outline"
-                  size={15}
-                  color={colors.primary}
-                  style={styles.metaIcon}
-                />
-                <Text variant="caption" color={colors.textSecondary}>
-                  1 Pandit
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              onPress={onBookPress || onPress}
-              activeOpacity={0.8}
-              style={styles.bookButton}
-              accessibilityRole="button"
-              accessibilityLabel={`Book ${puja.name}`}
-            >
-              <Text variant="captionMedium" color="#FFFFFF" style={styles.bookText}>
-                Book Puja
-              </Text>
-              <MaterialCommunityIcons
-                name="chevron-right"
-                size={16}
-                color="#FFFFFF"
-              />
-            </TouchableOpacity>
-          </View>
         </View>
-      </Card>
+      </View>
+
+      {/* 3. Right: Circular Chevron */}
+      <View style={styles.chevronCircle}>
+        <Ionicons name="chevron-forward" size={15} color="#1E1B18" />
+      </View>
     </TouchableOpacity>
   );
 };
 
 const styles = StyleSheet.create({
-  touchable: {
-    minHeight: 48,
-    marginBottom: spacing.md,
-  },
   card: {
-    padding: 0,
-    overflow: "hidden",
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#F0EAE1",
+    padding: 10,
+    marginBottom: 10,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 3,
+    elevation: 1,
   },
-  bannerContainer: {
-    height: 140,
-    width: "100%",
-    position: "relative",
-    backgroundColor: "#FAF5EF",
+  thumbnailContainer: {
+    width: 94,
+    height: 74,
+    borderRadius: 12,
     overflow: "hidden",
+    backgroundColor: "#FAF5EF",
   },
-  bannerImage: {
+  thumbnailImage: {
     width: "100%",
-    height: 140,
+    height: "100%",
   },
-  bannerFallback: {
+  thumbnailFallback: {
     width: "100%",
-    height: 140,
+    height: "100%",
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#FAF5EF",
   },
-  badgeRow: {
-    position: "absolute",
-    top: spacing.xs,
-    left: spacing.xs,
-    flexDirection: "row",
-    gap: spacing.xxs,
-  },
-  categoryBadge: {
-    backgroundColor: "#FFFDF9",
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
-  },
-  homeOnlyBadge: {
-    backgroundColor: "#FEF3C7",
-    borderWidth: 1,
-    borderColor: "#FDE68A",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
-  body: {
-    padding: spacing.sm,
+  contentColumn: {
+    flex: 1,
+    marginLeft: 12,
+    justifyContent: "center",
   },
   title: {
-    fontFamily: SERIF_FONT,
-    fontSize: 18,
-    fontWeight: "600",
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E1B18",
+    lineHeight: 20,
   },
-  footerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingTop: spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderLight,
+  benefitText: {
+    fontSize: 12.5,
+    color: "#7A7067",
+    marginTop: 3,
+    lineHeight: 16,
   },
-  metadataWrap: {
+  durationPill: {
     flexDirection: "row",
     alignItems: "center",
+    backgroundColor: "#FFF3E7",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    alignSelf: "flex-start",
+    marginTop: 6,
   },
-  metaItem: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  metaIcon: {
+  durationIcon: {
     marginRight: 4,
   },
-  metaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: colors.borderLight,
-    marginHorizontal: 6,
+  durationText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#5C3A1E",
   },
-  bookButton: {
-    minHeight: 48,
-    minWidth: 48,
-    paddingHorizontal: spacing.sm,
-    height: 48,
-    backgroundColor: colors.primary,
-    borderRadius: radius.sm,
-    flexDirection: "row",
+  chevronCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#EFE8DE",
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-  },
-  bookText: {
-    fontWeight: "600",
-    fontSize: 13,
+    marginLeft: 8,
   },
 });

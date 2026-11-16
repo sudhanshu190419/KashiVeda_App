@@ -1,0 +1,3 @@
+BEGIN
+{"status": "prepone_confirmed", "purpose": "prepone_fee", "fee_paid": 500.00, "booking_id": "6b16ef59-7035-46c8-b761-978b38bf9e01", "confirmed_at": "2026-11-12T23:35:37.030253+05:30", "booking_number": "_b2_pre_1658_prepone_vs_cancel-BK", "reschedule_count": 1, "new_scheduled_end_at": "2026-11-16T01:35:35.332511+05:30", "reschedule_request_id": "de8d37f6-dbd3-4c28-b0b1-6ae17c5e6db6", "new_scheduled_start_at": "2026-11-15T23:35:35.332511+05:30", "payment_transaction_id": "de8ffb64-7a15-4302-b51d-df588c83b554"}
+COMMIT

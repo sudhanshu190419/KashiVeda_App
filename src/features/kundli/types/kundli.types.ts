@@ -35,6 +35,9 @@ export interface KundliPandit {
   kundli_turnaround_days?: number | null;
   verification_status: string;
   public_status: string;
+  rating_avg?: number | null;
+  rating_count?: number | null;
+  specializations?: string[] | null;
 }
 
 export interface KundliOrder {

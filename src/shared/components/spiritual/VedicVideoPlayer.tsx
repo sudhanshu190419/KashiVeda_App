@@ -1,5 +1,5 @@
 // src/shared/components/spiritual/VedicVideoPlayer.tsx
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Image,
   Pressable,
@@ -9,6 +9,7 @@ import {
   View,
   ViewStyle,
 } from "react-native";
+import { useVideoPlayer, VideoView } from "react-native-video";
 import { Ionicons, MaterialCommunityIcons } from "../icons/index.ts";
 import { VText } from "../foundations/VText.tsx";
 import { useTheme } from "../../theme/index.ts";
@@ -22,6 +23,10 @@ export interface VedicVideoItem {
   durationSeconds?: number;
   posterUrl?: string;
   videoUrl?: string;
+  width?: number;
+  height?: number;
+  aspectRatio?: number;
+  orientation?: "portrait" | "landscape" | "square";
 }
 
 export interface VedicVideoPlayerProps {
@@ -30,6 +35,8 @@ export interface VedicVideoPlayerProps {
   panditNameHi?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
+  selectedVideoId?: string;
+  onSelectVideo?: (videoId: string) => void;
 }
 
 const formatSeconds = (sec: number): string => {
@@ -44,54 +51,238 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
   panditNameHi,
   style,
   testID = "vedic-video-player",
+  selectedVideoId: externalSelectedVideoId,
+  onSelectVideo,
 }) => {
   const { colors, spacing, radii, elevation } = useTheme();
   const { language } = useLanguage();
   const isHi = language === "hi";
-
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Strict no-mock-data rule: hide if no videos
   if (!videos || videos.length === 0) {
     return null;
   }
 
-  const activeVideo = videos[activeIdx] || videos[0];
-  const maxDuration = activeVideo.durationSeconds || 45;
-  const totalDurationLabel = activeVideo.durationLabel || formatSeconds(maxDuration);
+  // 1. Authoritative selected video ID
+  const [internalSelectedId, setInternalSelectedId] = useState<string>(() => {
+    return externalSelectedVideoId || videos[0]?.id || "video-0";
+  });
 
-  // Playback timer simulation for visual review / player controls
+  const activeId = externalSelectedVideoId || internalSelectedId;
+
+  // Authoritative active video (never fallback to first video if a selected video exists)
+  const activeVideo = useMemo(() => {
+    const found = videos.find((v) => v.id === activeId);
+    return found || videos[0];
+  }, [videos, activeId]);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(activeVideo.durationSeconds || 0);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+
+  // Runtime dimensions & orientation detection from player onLoad
+  const [videoDimensions, setVideoDimensions] = useState<{
+    width: number;
+    height: number;
+    orientation?: string;
+  } | null>(null);
+
+  const fallbackDuration = activeVideo.durationSeconds || 45;
+  const activeDuration = duration > 0 ? duration : fallbackDuration;
+  const totalDurationLabel = activeVideo.durationLabel || formatSeconds(activeDuration);
+
+  // Native video player powered by react-native-video v7
+  const player = useVideoPlayer(activeVideo.videoUrl || "", (p) => {
+    p.loop = false;
+    p.disableAudioSessionManagement = true;
+  });
+
+  // Shared authoritative selection handler
+  const selectPanditVideo = useCallback(
+    (videoId: string) => {
+      if (!videoId) return;
+      const targetVideo = videos.find((v) => v.id === videoId);
+      if (!targetVideo) return;
+
+      // 1. Update selected video ID
+      setInternalSelectedId(targetVideo.id || videoId);
+      onSelectVideo?.(targetVideo.id || videoId);
+
+      // 2. Reset playback time, errors, and progress
+      setCurrentTime(0);
+      setIsPlaying(false);
+      setPlayerError(null);
+      setDuration(targetVideo.durationSeconds || 0);
+      setVideoDimensions(null); // Reset dimensions so prior video ratio is cleared
+
+      // 3. Update main player's source to selected video
+      if (player && targetVideo.videoUrl) {
+        player.pause();
+        if (typeof player.replaceSourceAsync === "function") {
+          player.replaceSourceAsync(targetVideo.videoUrl).catch((err: any) => {
+            console.warn("[VedicVideoPlayer] replaceSourceAsync failed:", err);
+          });
+        } else if (typeof (player as any).replace === "function") {
+          (player as any).replace(targetVideo.videoUrl);
+        }
+      }
+    },
+    [videos, onSelectVideo, player]
+  );
+
+  // Sync external selectedVideoId changes
+  const prevExternalIdRef = useRef(externalSelectedVideoId);
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (isPlaying) {
-      interval = setInterval(() => {
-        setElapsedSeconds((prev) => {
-          if (prev >= maxDuration) {
-            setIsPlaying(false);
-            return 0;
-          }
-          return prev + 1;
-        });
-      }, 1000);
+    if (
+      externalSelectedVideoId &&
+      externalSelectedVideoId !== prevExternalIdRef.current &&
+      externalSelectedVideoId !== internalSelectedId
+    ) {
+      prevExternalIdRef.current = externalSelectedVideoId;
+      selectPanditVideo(externalSelectedVideoId);
     }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isPlaying, maxDuration]);
+  }, [externalSelectedVideoId, internalSelectedId, selectPanditVideo]);
 
-  const handleSelectVideo = (idx: number) => {
-    setActiveIdx(idx);
-    setIsPlaying(false);
-    setElapsedSeconds(0);
-  };
+  useEffect(() => {
+    if (!player) return;
+
+    const p = player as any;
+    const addListenerFn = (event: string, cb: (...args: any[]) => void) => {
+      try {
+        if (typeof p.addEventListener === "function") {
+          return p.addEventListener(event, cb);
+        } else if (typeof p.addListener === "function") {
+          return p.addListener(event, cb);
+        }
+      } catch (err) {
+        console.warn(`[VedicVideoPlayer] Failed to subscribe to ${event}:`, err);
+      }
+      return null;
+    };
+
+    // Subscriptions for official react-native-video v7 events
+    const progressSub = addListenerFn("onProgress", (payload: { currentTime: number }) => {
+      if (typeof payload?.currentTime === "number") {
+        setCurrentTime(payload.currentTime);
+      }
+    });
+
+    const loadSub = addListenerFn("onLoad", (payload: any) => {
+      if (payload?.duration && payload.duration > 0) {
+        setDuration(payload.duration);
+      }
+      if (payload?.width && payload?.height) {
+        setVideoDimensions({
+          width: payload.width,
+          height: payload.height,
+          orientation: payload.orientation,
+        });
+      }
+    });
+
+    const playbackSub = addListenerFn("onPlaybackStateChange", (payload: { isPlaying: boolean }) => {
+      if (typeof payload?.isPlaying === "boolean") {
+        setIsPlaying(payload.isPlaying);
+      }
+    });
+
+    const endSub = addListenerFn("onEnd", () => {
+      setIsPlaying(false);
+      setCurrentTime(0);
+    });
+
+    const errorSub = addListenerFn("onError", (err: any) => {
+      console.warn("[VedicVideoPlayer] Video playback error:", err);
+      setIsPlaying(false);
+      setPlayerError(err?.message || "Playback error");
+    });
+
+    return () => {
+      progressSub?.remove?.();
+      loadSub?.remove?.();
+      playbackSub?.remove?.();
+      endSub?.remove?.();
+      errorSub?.remove?.();
+    };
+  }, [player]);
+
+  // Adaptive Aspect Ratio Calculation
+  const layoutRatio = useMemo(() => {
+    // 1. Authoritative dimensions from player onLoad event
+    if (videoDimensions && videoDimensions.width > 0 && videoDimensions.height > 0) {
+      const { width: w, height: h, orientation: orient } = videoDimensions;
+      let effectiveW = w;
+      let effectiveH = h;
+
+      // Account for rotation metadata (e.g., upright phone video recorded in landscape container)
+      const isRotatedPortrait =
+        (orient === "portrait" || orient === "portrait-upside-down") && w > h;
+      const isRotatedLandscape =
+        (orient === "landscape" || orient === "landscape-left" || orient === "landscape-right") && h > w;
+
+      if (isRotatedPortrait || isRotatedLandscape) {
+        effectiveW = h;
+        effectiveH = w;
+      }
+
+      return effectiveW / effectiveH;
+    }
+
+    // 2. Metadata defined on active video item
+    if (activeVideo.aspectRatio) return activeVideo.aspectRatio;
+    if (activeVideo.orientation === "portrait") return 9 / 16;
+    if (activeVideo.orientation === "square") return 1.0;
+    if (activeVideo.width && activeVideo.height) {
+      return activeVideo.width / activeVideo.height;
+    }
+
+    // 3. Fallback: 16:9
+    return 16 / 9;
+  }, [videoDimensions, activeVideo]);
+
+  const isPortrait = layoutRatio < 0.85;
+  const isSquare = layoutRatio >= 0.85 && layoutRatio <= 1.15;
+
+  const dynamicContainerStyle: ViewStyle = useMemo(() => {
+    if (isPortrait) {
+      return {
+        aspectRatio: 9 / 16,
+        maxWidth: 270,
+        maxHeight: 480,
+        alignSelf: "center",
+        width: "100%",
+      };
+    }
+    if (isSquare) {
+      return {
+        aspectRatio: 1,
+        maxWidth: 340,
+        maxHeight: 340,
+        alignSelf: "center",
+        width: "100%",
+      };
+    }
+    return {
+      aspectRatio: 16 / 9,
+      width: "100%",
+      alignSelf: "center",
+    };
+  }, [isPortrait, isSquare]);
 
   const togglePlay = () => {
-    setIsPlaying((prev) => !prev);
+    if (!player) return;
+    const isCurrentlyPlaying = player.isPlaying ?? (player as any).playing ?? isPlaying;
+    if (isCurrentlyPlaying) {
+      player.pause();
+      setIsPlaying(false);
+    } else {
+      player.play();
+      setIsPlaying(true);
+    }
   };
 
-  const progressPct = maxDuration > 0 ? (elapsedSeconds / maxDuration) * 100 : 0;
+  const progressPct = activeDuration > 0 ? (currentTime / activeDuration) * 100 : 0;
   const activeTitle = isHi ? activeVideo.titleHi || activeVideo.title : activeVideo.title;
 
   return (
@@ -140,13 +331,26 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
         </View>
       </View>
 
-      {/* Main 16:9 Video Player Container */}
-      <View style={[styles.playerContainer, { borderRadius: radii.md, borderColor: colors.borderDefault }]}>
-        {activeVideo.posterUrl ? (
+      {/* Main Adaptive Video Player Container */}
+      <View
+        style={[
+          styles.playerContainer,
+          dynamicContainerStyle,
+          { borderRadius: radii.md, borderColor: colors.borderDefault },
+        ]}
+      >
+        {activeVideo.videoUrl ? (
+          <VideoView
+            player={player}
+            style={styles.nativeVideo}
+            resizeMode="contain"
+            controls={false}
+          />
+        ) : activeVideo.posterUrl ? (
           <Image
             source={{ uri: activeVideo.posterUrl }}
             style={styles.posterImage}
-            resizeMode="cover"
+            resizeMode="contain"
           />
         ) : (
           <View style={[styles.posterFallback, { backgroundColor: "#1E1B18" }]}>
@@ -169,6 +373,7 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
         {/* Center 48dp Play/Pause Button */}
         <View style={styles.centerButtonWrap}>
           <TouchableOpacity
+            testID="vedic-video-play-button"
             activeOpacity={0.85}
             onPress={togglePlay}
             style={[styles.playButton, { backgroundColor: colors.brandPrimary }]}
@@ -191,7 +396,7 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
               {activeTitle}
             </VText>
             <VText variant="caption" color="white" weight="600" style={{ fontFamily: "monospace", fontSize: 11, marginLeft: 8 }}>
-              {`${formatSeconds(elapsedSeconds)} / ${totalDurationLabel}`}
+              {`${formatSeconds(currentTime)} / ${totalDurationLabel}`}
             </VText>
           </View>
 
@@ -211,15 +416,16 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
 
           <View style={styles.switcherGrid}>
             {videos.slice(0, 3).map((video, idx) => {
-              const isSelected = activeIdx === idx;
+              const videoKey = video.id || `video-${idx}`;
+              const isSelected = videoKey === activeVideo.id;
               const title = isHi ? video.titleHi || video.title : video.title;
-              const duration = video.durationLabel || (video.durationSeconds ? formatSeconds(video.durationSeconds) : "");
+              const durationLabel = video.durationLabel || (video.durationSeconds ? formatSeconds(video.durationSeconds) : "");
 
               return (
                 <TouchableOpacity
-                  key={video.id || `video-${idx}`}
+                  key={videoKey}
                   activeOpacity={0.75}
-                  onPress={() => handleSelectVideo(idx)}
+                  onPress={() => selectPanditVideo(videoKey)}
                   style={[
                     styles.videoChip,
                     {
@@ -231,7 +437,7 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
                   ]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={`${idx + 1}. ${title}, ${duration}`}
+                  accessibilityLabel={`${idx + 1}. ${title}, ${durationLabel}`}
                 >
                   <VText
                     variant="caption"
@@ -242,14 +448,14 @@ export const VedicVideoPlayer: React.FC<VedicVideoPlayerProps> = ({
                   >
                     {`${idx + 1}. ${title}`}
                   </VText>
-                  {duration ? (
+                  {durationLabel ? (
                     <VText
                       variant="caption"
                       color={isSelected ? "brandPrimary" : "textMuted"}
                       weight="600"
                       style={{ fontSize: 10, marginTop: 2 }}
                     >
-                      {duration}
+                      {durationLabel}
                     </VText>
                   ) : null}
                 </TouchableOpacity>
@@ -278,11 +484,18 @@ const styles = StyleSheet.create({
   },
   playerContainer: {
     width: "100%",
-    aspectRatio: 16 / 9,
     position: "relative",
     overflow: "hidden",
     backgroundColor: "#1E1B18",
     borderWidth: 1,
+  },
+  nativeVideo: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#000000",
   },
   posterImage: {
     width: "100%",

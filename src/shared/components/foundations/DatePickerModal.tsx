@@ -4,6 +4,7 @@ import {
   Text,
   Pressable,
   Modal,
+  ScrollView,
   StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +24,9 @@ export interface DatePickerModalProps {
   availableDates?: string[]; // Specific dates Pandit is available
   auspiciousDates?: string[]; // Auspicious dates (Shubh Muhurat)
   title?: string;
+  subtitle?: string;
+  hideLegend?: boolean;
+  initialViewDate?: string;
   testID?: string;
 }
 
@@ -61,41 +65,78 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
   availableDates,
   auspiciousDates = [],
   title,
+  subtitle,
+  hideLegend = false,
+  initialViewDate,
   testID,
 }) => {
   const { colors, spacing, radii, typography } = useTheme();
   const { language } = useLanguage();
   const isHi = language === 'hi';
   const resolvedTitle = title ?? (isHi ? 'पूजा तिथि चयन' : 'Select puja date');
+  const resolvedSubtitle = subtitle ?? (isHi ? 'शुभ मुहूर्त एवं पंचांग अनुकूलता' : 'Vedic muhurat calendar');
 
-  // Parse initial selected date or fallback to today
+  // Parse initial selected date or fallback to initialViewDate or today
   const initialDate = useMemo(() => {
     if (selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
       const [y, m, d] = selectedDate.split('-').map(Number);
       return new Date(y, m - 1, d);
     }
+    if (initialViewDate && /^\d{4}-\d{2}-\d{2}$/.test(initialViewDate)) {
+      const [y, m, d] = initialViewDate.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
     return new Date();
-  }, [selectedDate]);
+  }, [selectedDate, initialViewDate]);
 
   const [currentYear, setCurrentYear] = useState<number>(initialDate.getFullYear());
   const [currentMonth, setCurrentMonth] = useState<number>(initialDate.getMonth()); // 0-indexed
   const [tempDate, setTempDate] = useState<string>(selectedDate || '');
+  const [viewMode, setViewMode] = useState<'calendar' | 'year'>('calendar');
+
+  const minYear = useMemo(() => {
+    if (minDate && /^\d{4}/.test(minDate)) {
+      return parseInt(minDate.split('-')[0], 10);
+    }
+    return 1940;
+  }, [minDate]);
+
+  const maxYear = useMemo(() => {
+    if (maxDate && /^\d{4}/.test(maxDate)) {
+      return parseInt(maxDate.split('-')[0], 10);
+    }
+    return new Date().getFullYear() + 5;
+  }, [maxDate]);
+
+  const yearsList = useMemo(() => {
+    const list: number[] = [];
+    for (let y = maxYear; y >= minYear; y--) {
+      list.push(y);
+    }
+    return list;
+  }, [minYear, maxYear]);
 
   // Keep internal state synced when modal becomes visible
   React.useEffect(() => {
     if (isVisible) {
+      setViewMode('calendar');
       if (selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
         const [y, m, d] = selectedDate.split('-').map(Number);
         setCurrentYear(y);
         setCurrentMonth(m - 1);
         setTempDate(selectedDate);
+      } else if (initialViewDate && /^\d{4}-\d{2}-\d{2}$/.test(initialViewDate)) {
+        const [y, m, d] = initialViewDate.split('-').map(Number);
+        setCurrentYear(y);
+        setCurrentMonth(m - 1);
+        setTempDate('');
       } else {
         const today = new Date();
         setCurrentYear(today.getFullYear());
         setCurrentMonth(today.getMonth());
       }
     }
-  }, [isVisible, selectedDate]);
+  }, [isVisible, selectedDate, initialViewDate]);
 
   const handlePrevMonth = () => {
     if (currentMonth === 0) {
@@ -250,9 +291,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                   },
                 ]}
               >
-                {isHi
-                  ? 'शुभ मुहूर्त एवं पंचांग अनुकूलता'
-                  : 'Vedic muhurat calendar'}
+                {resolvedSubtitle}
               </Text>
             </View>
 
@@ -279,144 +318,239 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
               },
             ]}
           >
-            <VIconButton
-              icon={<Ionicons name="chevron-back" size={22} color={colors.textPrimary} />}
-              onPress={handlePrevMonth}
-              variant="surface"
-              size={36}
-              accessibilityLabel="Previous Month"
-            />
-
-            <View style={styles.monthLabelCol}>
-              <Text
-                style={[
-                  styles.monthName,
-                  {
-                    color: colors.textPrimary,
-                    fontSize: typography.titleMedium.fontSize,
-                    lineHeight: getDevanagariLineHeight(typography.titleMedium.fontSize),
-                    fontWeight: '700',
-                  },
-                ]}
-              >
-                {language === 'hi' ? monthInfo.hi : monthInfo.en} {currentYear}
-              </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <VIconButton
+                icon={<Ionicons name="play-back" size={16} color={colors.textMuted} />}
+                onPress={() => setCurrentYear((y) => Math.max(minYear, y - 1))}
+                variant="ghost"
+                size={36}
+                accessibilityLabel="Previous Year"
+              />
+              <VIconButton
+                icon={<Ionicons name="chevron-back" size={20} color={colors.textPrimary} />}
+                onPress={handlePrevMonth}
+                variant="surface"
+                size={36}
+                accessibilityLabel="Previous Month"
+              />
             </View>
 
-            <VIconButton
-              icon={<Ionicons name="chevron-forward" size={22} color={colors.textPrimary} />}
-              onPress={handleNextMonth}
-              variant="surface"
-              size={36}
-              accessibilityLabel="Next Month"
-            />
-          </View>
-
-          {/* Weekday Labels */}
-          <View style={[styles.weekdaysRow, { marginTop: spacing.sm, marginBottom: spacing.xs }]}>
-            {WEEKDAYS_BILINGUAL.map((day, idx) => (
-              <View key={idx} style={styles.weekdayCell}>
+            <Pressable
+              onPress={() => setViewMode(viewMode === 'year' ? 'calendar' : 'year')}
+              style={styles.monthLabelCol}
+              accessibilityRole="button"
+              accessibilityLabel={`Current month and year: ${monthInfo.en} ${currentYear}. Tap to choose year.`}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Text
                   style={[
-                    styles.weekdayTextHi,
+                    styles.monthName,
                     {
-                      color: idx === 0 ? colors.statusAlert : colors.textMuted,
-                      fontSize: 12,
-                      fontWeight: '600',
+                      color: colors.textPrimary,
+                      fontSize: typography.titleMedium.fontSize,
+                      lineHeight: getDevanagariLineHeight(typography.titleMedium.fontSize),
+                      fontWeight: '700',
+                      marginRight: 4,
                     },
                   ]}
                 >
-                  {isHi ? day.hi : day.en}
+                  {language === 'hi' ? monthInfo.hi : monthInfo.en} {currentYear}
                 </Text>
+                <Ionicons
+                  name={viewMode === 'year' ? 'chevron-up' : 'chevron-down'}
+                  size={16}
+                  color={colors.brandPrimary}
+                />
               </View>
-            ))}
+            </Pressable>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <VIconButton
+                icon={<Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />}
+                onPress={handleNextMonth}
+                variant="surface"
+                size={36}
+                accessibilityLabel="Next Month"
+              />
+              <VIconButton
+                icon={<Ionicons name="play-forward" size={16} color={colors.textMuted} />}
+                onPress={() => setCurrentYear((y) => Math.min(maxYear, y + 1))}
+                variant="ghost"
+                size={36}
+                accessibilityLabel="Next Year"
+              />
+            </View>
           </View>
 
-          {/* Calendar Grid (48dp cell hit target) */}
-          <View style={styles.gridContainer}>
-            {calendarCells.map((cell, idx) => {
-              if (!cell.dayNumber || !cell.dateStr) {
-                return <View key={`empty-${idx}`} style={styles.dayCellContainer} />;
-              }
-
-              const isSelected = tempDate === cell.dateStr;
-
-              return (
-                <View key={cell.dateStr} style={styles.dayCellContainer}>
-                  <Pressable
-                    onPress={() => handleSelectDay(cell.dateStr, cell.isDisabled)}
-                    disabled={cell.isDisabled}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected, disabled: cell.isDisabled }}
-                    accessibilityLabel={`${cell.dayNumber} ${monthInfo.en} ${currentYear}${cell.isAuspicious ? ', Auspicious Shubh Muhurat' : ''}`}
-                    style={[
-                      styles.dayButton,
-                      {
-                        width: spacing.touch,
-                        height: spacing.touch,
-                        borderRadius: radii.full,
-                        backgroundColor: isSelected
-                          ? colors.brandPrimary
-                          : cell.isAuspicious
-                          ? colors.surfaceSubtle
-                          : 'transparent',
-                        borderColor: isSelected
-                          ? colors.brandPrimary
-                          : cell.isToday
-                          ? colors.borderAccent
-                          : 'transparent',
-                        borderWidth: cell.isToday || isSelected ? 1.5 : 0,
-                        opacity: cell.isDisabled ? 0.3 : 1,
-                      },
-                    ]}
-                  >
+          {/* Year Picker Grid Mode */}
+          {viewMode === 'year' ? (
+            <View style={{ height: 260, marginTop: spacing.sm }}>
+              <Text
+                style={{
+                  color: colors.textMuted,
+                  fontSize: 12,
+                  marginBottom: spacing.xs,
+                  textAlign: 'center',
+                }}
+              >
+                {isHi ? 'वर्ष का चयन करें' : 'Select year'}
+              </Text>
+              <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={styles.yearGridContainer}
+                showsVerticalScrollIndicator={true}
+              >
+                {yearsList.map((y) => {
+                  const isYearSelected = y === currentYear;
+                  return (
+                    <Pressable
+                      key={y}
+                      onPress={() => {
+                        setCurrentYear(y);
+                        setViewMode('calendar');
+                      }}
+                      style={[
+                        styles.yearChip,
+                        {
+                          backgroundColor: isYearSelected
+                            ? colors.brandPrimary
+                            : colors.surfaceSubtle,
+                          borderColor: isYearSelected
+                            ? colors.brandPrimary
+                            : colors.borderDefault,
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Year ${y}`}
+                    >
+                      <Text
+                        style={[
+                          styles.yearText,
+                          {
+                            color: isYearSelected
+                              ? colors.textOnPrimary
+                              : colors.textPrimary,
+                            fontWeight: isYearSelected ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        {y}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : (
+            <>
+              {/* Weekday Labels */}
+              <View style={[styles.weekdaysRow, { marginTop: spacing.sm, marginBottom: spacing.xs }]}>
+                {WEEKDAYS_BILINGUAL.map((day, idx) => (
+                  <View key={idx} style={styles.weekdayCell}>
                     <Text
                       style={[
-                        styles.dayNumberText,
+                        styles.weekdayTextHi,
                         {
-                          color: isSelected
-                            ? colors.textOnPrimary
-                            : cell.isAuspicious
-                            ? colors.brandPrimary
-                            : colors.textPrimary,
-                          fontSize: typography.bodyMedium.fontSize,
-                          fontWeight: isSelected || cell.isAuspicious ? '700' : '500',
+                          color: idx === 0 ? colors.statusAlert : colors.textMuted,
+                          fontSize: 12,
+                          fontWeight: '600',
                         },
                       ]}
                     >
-                      {cell.dayNumber}
+                      {isHi ? day.hi : day.en}
                     </Text>
+                  </View>
+                ))}
+              </View>
 
-                    {/* Auspicious Muhurat Indicator Dot */}
-                    {cell.isAuspicious ? (
-                      <View
+              {/* Calendar Grid (48dp cell hit target) */}
+              <View style={styles.gridContainer}>
+                {calendarCells.map((cell, idx) => {
+                  if (!cell.dayNumber || !cell.dateStr) {
+                    return <View key={`empty-${idx}`} style={styles.dayCellContainer} />;
+                  }
+
+                  const isSelected = tempDate === cell.dateStr;
+
+                  return (
+                    <View key={cell.dateStr} style={styles.dayCellContainer}>
+                      <Pressable
+                        onPress={() => handleSelectDay(cell.dateStr, cell.isDisabled)}
+                        disabled={cell.isDisabled}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected, disabled: cell.isDisabled }}
+                        accessibilityLabel={`${cell.dayNumber} ${monthInfo.en} ${currentYear}${cell.isAuspicious ? ', Auspicious Shubh Muhurat' : ''}`}
                         style={[
-                          styles.auspiciousDot,
+                          styles.dayButton,
                           {
-                            backgroundColor: isSelected
-                              ? colors.textOnPrimary
-                              : colors.brandPrimary,
+                            width: spacing.touch,
+                            height: spacing.touch,
                             borderRadius: radii.full,
+                            backgroundColor: isSelected
+                              ? colors.brandPrimary
+                              : cell.isAuspicious
+                              ? colors.surfaceSubtle
+                              : 'transparent',
+                            borderColor: isSelected
+                              ? colors.brandPrimary
+                              : cell.isToday
+                              ? colors.borderAccent
+                              : 'transparent',
+                            borderWidth: cell.isToday || isSelected ? 1.5 : 0,
+                            opacity: cell.isDisabled ? 0.3 : 1,
                           },
                         ]}
-                      />
-                    ) : null}
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
+                      >
+                        <Text
+                          style={[
+                            styles.dayNumberText,
+                            {
+                              color: isSelected
+                                ? colors.textOnPrimary
+                                : cell.isAuspicious
+                                ? colors.brandPrimary
+                                : colors.textPrimary,
+                              fontSize: typography.bodyMedium.fontSize,
+                              fontWeight: isSelected || cell.isAuspicious ? '700' : '500',
+                            },
+                          ]}
+                        >
+                          {cell.dayNumber}
+                        </Text>
+
+                        {/* Auspicious Muhurat Indicator Dot */}
+                        {cell.isAuspicious ? (
+                          <View
+                            style={[
+                              styles.auspiciousDot,
+                              {
+                                backgroundColor: isSelected
+                                  ? colors.textOnPrimary
+                                  : colors.brandPrimary,
+                                borderRadius: radii.full,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            </>
+          )}
 
           {/* Legend */}
-          <View
-            style={[
-              styles.legendRow,
-              {
-                marginTop: spacing.md,
-                paddingVertical: spacing.xs,
-              },
-            ]}
-          >
+          {!hideLegend && viewMode === 'calendar' ? (
+            <View
+              style={[
+                styles.legendRow,
+                {
+                  marginTop: spacing.md,
+                  paddingVertical: spacing.xs,
+                },
+              ]}
+            >
             <View style={styles.legendItem}>
               <View
                 style={[
@@ -451,6 +585,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
               </Text>
             </View>
           </View>
+          ) : null}
 
           {/* Action Buttons */}
           <View
@@ -458,11 +593,10 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
               styles.actionsRow,
               {
                 marginTop: spacing.lg,
-                gap: spacing.md,
               },
             ]}
           >
-            <View style={styles.actionButtonWrapper}>
+            <View style={[styles.actionButtonWrapper, { marginRight: spacing.sm }]}>
               <VButton
                 label={isHi ? 'रद्द करें' : 'Cancel'}
                 onPress={onClose}
@@ -472,7 +606,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
               />
             </View>
 
-            <View style={styles.actionButtonWrapper}>
+            <View style={[styles.actionButtonWrapper, { marginLeft: spacing.sm }]}>
               <VButton
                 label={isHi ? 'तिथि पुष्टि करें' : 'Confirm date'}
                 onPress={handleConfirm}
@@ -499,7 +633,11 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   backdrop: {
-    ...StyleSheet.absoluteFill,
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
   },
   dialogContainer: {
     width: '100%',
@@ -589,5 +727,23 @@ const styles = StyleSheet.create({
   },
   actionButtonWrapper: {
     flex: 1,
+  },
+  yearGridContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  yearChip: {
+    width: '23%',
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    marginBottom: 8,
+  },
+  yearText: {
+    fontSize: 14,
   },
 });
