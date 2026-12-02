@@ -8,6 +8,8 @@ import {
   RequestNewTempleParams,
   TempleAdditionRequest,
   UpsertTemplePujaOfferingParams,
+  RequestTempleAffiliationParams,
+  RequestTempleAffiliationResponse,
 } from "../types/temple.types.ts";
 
 export const panditTempleService = {
@@ -72,6 +74,8 @@ export const panditTempleService = {
 
   /**
    * Fetches the current Pandit's requested and approved temple associations.
+   * Includes originating_application_id and staged_offerings, and resolves
+   * staged offerings for Path A onboarding associations where needed.
    */
   async fetchMyTempleAssociations(panditId: string): Promise<PanditTempleAssociation[]> {
     const { data, error } = await supabase
@@ -85,6 +89,8 @@ export const panditTempleService = {
         rejection_reason,
         reviewed_at,
         created_at,
+        originating_application_id,
+        staged_offerings,
         temple:temples(id, name, address, city, state, latitude, longitude)
       `)
       .eq("pandit_id", panditId)
@@ -94,26 +100,121 @@ export const panditTempleService = {
       throw new Error(`Failed to fetch temple associations: ${error.message}`);
     }
 
-    return (data as unknown as PanditTempleAssociation[]) || [];
+    const associations = (data as unknown as PanditTempleAssociation[]) || [];
+
+    // Fallback for Path A onboarding requests where staged_offerings is empty
+    // but originating_application_id is present
+    const appIdsToFetch = Array.from(
+      new Set(
+        associations
+          .filter(
+            (a) =>
+              a.originating_application_id &&
+              (!a.staged_offerings || Object.keys(a.staged_offerings).length === 0)
+          )
+          .map((a) => a.originating_application_id as string)
+      )
+    );
+
+    if (appIdsToFetch.length > 0) {
+      try {
+        const { data: apps } = await supabase
+          .from("pandit_applications")
+          .select("id, temple_offerings")
+          .in("id", appIdsToFetch);
+
+        if (apps && apps.length > 0) {
+          const appMap = new Map<string, Record<string, any>>(
+            apps.map((app: any) => [app.id, (app.temple_offerings as Record<string, any>) || {}])
+          );
+
+          associations.forEach((assoc) => {
+            if (
+              assoc.originating_application_id &&
+              (!assoc.staged_offerings || Object.keys(assoc.staged_offerings).length === 0)
+            ) {
+              const allTempleOfferings = appMap.get(assoc.originating_application_id);
+              if (allTempleOfferings && allTempleOfferings[assoc.temple_id]) {
+                assoc.staged_offerings = allTempleOfferings[assoc.temple_id];
+              }
+            }
+          });
+        }
+      } catch (err) {
+        if (__DEV__) {
+          console.warn("[panditTempleService] Could not resolve originating application temple_offerings:", err);
+        }
+      }
+    }
+
+    return associations;
+  },
+
+  /**
+   * Requests or resubmits association with an active temple, staging proposed Pujas and Dakshina prices.
+   * Calls the Migration 093 SECURITY DEFINER RPC: public.request_pandit_temple_affiliation.
+   * Supports both initial post-onboarding requests and resubmitting rejected requests.
+   */
+  async requestTempleAffiliation(
+    templeId: string,
+    stagedOfferings: Record<string, number>
+  ): Promise<RequestTempleAffiliationResponse> {
+    if (!templeId) {
+      throw new Error("Temple ID is mandatory.");
+    }
+
+    if (!stagedOfferings || typeof stagedOfferings !== "object" || Object.keys(stagedOfferings).length === 0) {
+      throw new Error("At least one ritual offering with a positive Dakshina must be provided.");
+    }
+
+    // Client-side pre-validation: every price must be a number > 0
+    for (const [pujaId, price] of Object.entries(stagedOfferings)) {
+      if (typeof price !== "number" || isNaN(price) || price <= 0) {
+        throw new Error("Proposed Dakshina for ritual must be greater than zero.");
+      }
+    }
+
+    const { data, error } = await supabase.rpc("request_pandit_temple_affiliation", {
+      p_temple_id: templeId,
+      p_staged_offerings: stagedOfferings,
+    });
+
+    if (error) {
+      if (__DEV__) {
+        console.error("[panditTempleService] Error requesting temple affiliation:", {
+          templeId,
+          code: error.code,
+          message: error.message,
+        });
+      }
+      throw new Error(error.message || "Failed to submit temple affiliation request.");
+    }
+
+    return data as RequestTempleAffiliationResponse;
   },
 
   /**
    * Requests association with an active temple from the master catalog.
+   * Uses requestTempleAffiliation RPC to stage proposed offerings and comply with Migration 093 RLS.
    */
   async requestTempleAssociation(
     panditId: string,
-    templeId: string
+    templeId: string,
+    stagedOfferings?: Record<string, number>
   ): Promise<PanditTempleAssociation> {
+    if (!templeId) {
+      throw new Error("Temple ID is mandatory.");
+    }
+
+    if (!stagedOfferings || Object.keys(stagedOfferings).length === 0) {
+      throw new Error("At least one ritual offering with a positive Dakshina must be provided.");
+    }
+
+    const result = await this.requestTempleAffiliation(templeId, stagedOfferings);
+
+    // Fetch the updated association record to return
     const { data, error } = await supabase
       .from("pandit_temples")
-      .insert([
-        {
-          pandit_id: panditId,
-          temple_id: templeId,
-          status: "pending",
-          is_active: true,
-        },
-      ])
       .select(`
         id,
         pandit_id,
@@ -123,15 +224,23 @@ export const panditTempleService = {
         rejection_reason,
         reviewed_at,
         created_at,
+        originating_application_id,
+        staged_offerings,
         temple:temples(id, name, address, city, state, latitude, longitude)
       `)
+      .eq("id", result.association_id)
       .single();
 
-    if (error) {
-      if (error.code === "23505") {
-        throw new Error("You have already requested or are associated with this temple.");
-      }
-      throw new Error(`Failed to request temple association: ${error.message}`);
+    if (error || !data) {
+      return {
+        id: result.association_id,
+        pandit_id: result.pandit_id,
+        temple_id: result.temple_id,
+        status: "pending",
+        is_active: true,
+        created_at: new Date().toISOString(),
+        staged_offerings: stagedOfferings,
+      };
     }
 
     return data as unknown as PanditTempleAssociation;

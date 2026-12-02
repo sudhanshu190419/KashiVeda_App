@@ -9,4 +9,5 @@ export * from "./PrasadSelector.tsx";
 export * from "./BookingPriceBreakdown.tsx";
 export * from "./SubmitReviewModal.tsx";
 export * from "./MuhuratProposalCard.tsx";
+export * from "./FloatingRatingCard.tsx";
 

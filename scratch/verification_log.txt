@@ -1,0 +1,167 @@
+=== KashiVeda Migration 092 Verification Log ===
+[2026-11-25 03:11:31] Checking Docker daemon...
+[2026-11-25 03:11:31] Docker daemon not running. Spawning Docker Desktop...
+[2026-11-25 03:11:42] >>> Docker daemon is READY after 5s! <<<
+[2026-11-25 03:11:45] Checking Supabase / Postgres container status...
+[2026-11-25 03:11:45] PostgreSQL container 'supabase_db_KashiVeda' is ready and responding to queries!
+[2026-11-25 03:11:45] >>> STEP 1: Verifying Environment & Strict Local Isolation <<<
+[2026-11-25 03:11:45] PSQL connection check (code 0):
+srv_addr | cli_addr |  cur_db  |                                      ver                                      
+----------+----------+----------+-------------------------------------------------------------------------------
+          |          | postgres | PostgreSQL 17.11 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit
+(1 row)
+[2026-11-25 03:11:45] >>> STEP 2: Checking Migration Status in Database <<<
+[2026-11-25 03:11:45] Migration count & latest:
+total_migrations | latest_version 
+------------------+----------------
+               92 | 092
+(1 row)
+[2026-11-25 03:11:46] Migration 092 check: version 
+---------
+ 092
+(1 row)
+[2026-11-25 03:11:46] Migration 092 is already cleanly applied from previous reset.
+[2026-11-25 03:11:46] >>> STEP 3: Verifying Migration 092 Schema Objects <<<
+[2026-11-25 03:11:46] pandit_applications.temple_offerings column:
+column_name    | data_type | column_default | is_nullable 
+------------------+-----------+----------------+-------------
+ temple_offerings | jsonb     | '{}'::jsonb    | NO
+(1 row)
+[2026-11-25 03:11:46] pandit_temples.originating_application_id column:
+column_name         | data_type | is_nullable 
+----------------------------+-----------+-------------
+ originating_application_id | uuid      | YES
+(1 row)
+[2026-11-25 03:11:47] idx_pandit_temples_originating_app index:
+indexname              |                                                                             indexdef                                                                             
+------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ idx_pandit_temples_originating_app | CREATE INDEX idx_pandit_temples_originating_app ON public.pandit_temples USING btree (originating_application_id) WHERE (originating_application_id IS NOT NULL)
+(1 row)
+[2026-11-25 03:11:47] chk_pandit_puja_services_at_least_one_mode constraint (should be 0 rows):
+conname | contype 
+---------+---------
+(0 rows)
+[2026-11-25 03:11:47] pandit_temple_puja_offerings RLS policies:
+policyname     | permissive |  roles   |  cmd   |                                                                                                                      qual                                                                                                                       |                                                                                                                   with_check                                                                                                                    
+--------------------+------------+----------+--------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ ptpo_select_policy | PERMISSIVE | {public} | SELECT | (is_admin() OR (EXISTS ( SELECT 1                                                                                                                                                                                                              +| 
+                    |            |          |        |    FROM pandit_profiles pp                                                                                                                                                                                                                     +| 
+                    |            |          |        |   WHERE ((pp.id = pandit_temple_puja_offerings.pandit_id) AND (pp.user_id = auth.uid())))))                                                                                                                                                     | 
+ ptpo_delete_pandit | PERMISSIVE | {public} | DELETE | (is_admin() OR (EXISTS ( SELECT 1                                                                                                                                                                                                              +| 
+                    |            |          |        |    FROM pandit_profiles pp                                                                                                                                                                                                                     +| 
+                    |            |          |        |   WHERE ((pp.id = pandit_temple_puja_offerings.pandit_id) AND (pp.user_id = auth.uid())))))                                                                                                                                                     | 
+ ptpo_insert_pandit | PERMISSIVE | {public} | INSERT |                                                                                                                                                                                                                                                 | ((EXISTS ( SELECT 1                                                                                                                                                                                                                            +
+                    |            |          |        |                                                                                                                                                                                                                                                 |    FROM pandit_profiles pp                                                                                                                                                                                                                     +
+                    |            |          |        |                                                                                                                                                                                                                                                 |   WHERE ((pp.id = pandit_temple_puja_offerings.pandit_id) AND (pp.user_id = auth.uid())))) AND (EXISTS ( SELECT 1                                                                                                                              +
+                    |            |          |        |                                                                                                                                                                                                                                                 |    FROM pandit_temples pt                                                                                                                                                                                                                      +
+                    |            |          |        |                                                                                                                                                                                                                                                 |   WHERE ((pt.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pt.temple_id = pandit_temple_puja_offerings.temple_id) AND (pt.status = 'approved'::pandit_temple_association_status) AND (pt.is_active = true)))) AND (EXISTS ( SELECT 1+
+                    |            |          |        |                                                                                                                                                                                                                                                 |    FROM pandit_puja_services pps                                                                                                                                                                                                               +
+                    |            |          |        |                                                                                                                                                                                                                                                 |   WHERE ((pps.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pps.puja_service_id = pandit_temple_puja_offerings.puja_service_id) AND (pps.is_active = true)))) AND (EXISTS ( SELECT 1                                                +
+                    |            |          |        |                                                                                                                                                                                                                                                 |    FROM puja_services ps                                                                                                                                                                                                                       +
+                    |            |          |        |                                                                                                                                                                                                                                                 |   WHERE ((ps.id = pandit_temple_puja_offerings.puja_service_id) AND (ps.is_active = true) AND ('temple'::service_mode = ANY (ps.allowed_modes))))))
+ ptpo_update_pandit | PERMISSIVE | {public} | UPDATE | ((EXISTS ( SELECT 1                                                                                                                                                                                                                            +| ((EXISTS ( SELECT 1                                                                                                                                                                                                                            +
+                    |            |          |        |    FROM pandit_profiles pp                                                                                                                                                                                                                     +|    FROM pandit_profiles pp                                                                                                                                                                                                                     +
+                    |            |          |        |   WHERE ((pp.id = pandit_temple_puja_offerings.pandit_id) AND (pp.user_id = auth.uid())))) AND (EXISTS ( SELECT 1                                                                                                                              +|   WHERE ((pp.id = pandit_temple_puja_offerings.pandit_id) AND (pp.user_id = auth.uid())))) AND (EXISTS ( SELECT 1                                                                                                                              +
+                    |            |          |        |    FROM pandit_temples pt                                                                                                                                                                                                                      +|    FROM pandit_temples pt                                                                                                                                                                                                                      +
+                    |            |          |        |   WHERE ((pt.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pt.temple_id = pandit_temple_puja_offerings.temple_id) AND (pt.status = 'approved'::pandit_temple_association_status) AND (pt.is_active = true)))) AND (EXISTS ( SELECT 1+|   WHERE ((pt.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pt.temple_id = pandit_temple_puja_offerings.temple_id) AND (pt.status = 'approved'::pandit_temple_association_status) AND (pt.is_active = true)))) AND (EXISTS ( SELECT 1+
+                    |            |          |        |    FROM pandit_puja_services pps                                                                                                                                                                                                               +|    FROM pandit_puja_services pps                                                                                                                                                                                                               +
+                    |            |          |        |   WHERE ((pps.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pps.puja_service_id = pandit_temple_puja_offerings.puja_service_id) AND (pps.is_active = true)))) AND (EXISTS ( SELECT 1                                                +|   WHERE ((pps.pandit_id = pandit_temple_puja_offerings.pandit_id) AND (pps.puja_service_id = pandit_temple_puja_offerings.puja_service_id) AND (pps.is_active = true)))) AND (EXISTS ( SELECT 1                                                +
+                    |            |          |        |    FROM puja_services ps                                                                                                                                                                                                                       +|    FROM puja_services ps                                                                                                                                                                                                                       +
+                    |            |          |        |   WHERE ((ps.id = pandit_temple_puja_offerings.puja_service_id) AND (ps.is_active = true) AND ('temple'::service_mode = ANY (ps.allowed_modes))))))                                                                                             |   WHERE ((ps.id = pandit_temple_puja_offerings.puja_service_id) AND (ps.is_active = true) AND ('temple'::service_mode = ANY (ps.allowed_modes))))))
+(4 rows)
+[2026-11-25 03:11:47] Core functions info:
+proname           | prorettype |                  proargnames                   | prosecdef 
+----------------------------+------------+------------------------------------------------+-----------
+ admin_review_pandit_temple | jsonb      | {p_association_id,p_status,p_rejection_reason} | t
+ approve_pandit_application | jsonb      | {p_application_id}                             | t
+ submit_pandit_application  | jsonb      | {p_application_id}                             | t
+(3 rows)
+[2026-11-25 03:11:47] >>> STEP 4: Executing Test Suite temple_wise_onboarding_and_pricing_test.sql <<<
+[2026-11-25 03:11:47] Executing SQL file: C:\Projects\KashiVeda\supabase\tests\temple_wise_onboarding_and_pricing_test.sql
+[2026-11-25 03:11:48] SQL file executed in 0.37s (code 0)
+[2026-11-25 03:11:48] Test suite return code: 0
+[2026-11-25 03:11:48] Test suite stderr:
+NOTICE:  =============================================================
+NOTICE:  Starting Migration 092 Refined Pricing SQL Test Suite
+NOTICE:  =============================================================
+NOTICE:  column "temple_offerings" of relation "pandit_applications" already exists, skipping
+NOTICE:  column "originating_application_id" of relation "pandit_temples" already exists, skipping
+NOTICE:  relation "idx_pandit_temples_originating_app" already exists, skipping
+NOTICE:  constraint "chk_pandit_puja_services_at_least_one_mode" of relation "pandit_puja_services" does not exist, skipping
+NOTICE:  --- Initializing Test Fixtures ---
+NOTICE:  Fixtures initialized successfully.
+NOTICE:  Test 1 Passed: Home-only application submitted successfully.
+NOTICE:  Test 2 Passed: Remote-only application submitted successfully.
+NOTICE:  Test 3 Passed: Home + Remote application submitted successfully.
+NOTICE:  Test 4 & 6 Passed: Temple-only application submitted with all scalar prices NULL.
+NOTICE:  Test 5 Passed: Multiple temples with independent prices (3100 and 4100) submitted.
+NOTICE:  Test 7 Passed: Pure Home/Remote application with no Temple Puja submitted.
+NOTICE:  Test 8 Passed: Mixed Home + Temple offering submitted.
+NOTICE:  Test 9 Passed: Invalid temple UUID correctly rejected.
+NOTICE:  Test 10 Passed: Unselected temple in temple_offerings correctly rejected.
+NOTICE:  Test 11 Passed: Unselected Puja in temple_offerings correctly rejected.
+NOTICE:  Test 12 Passed: Puja without Temple mode correctly rejected.
+NOTICE:  Test 13 Passed: String price correctly rejected.
+NOTICE:  Test 14 Passed: Zero and negative prices correctly rejected.
+NOTICE:  Test 15 Passed: Missing mode price correctly rejected.
+NOTICE:  Test 16 Passed: Inactive temple correctly rejected.
+NOTICE:  Test 17 Passed: Inactive Puja catalog entry correctly rejected.
+NOTICE:  Test 18 Passed: Selected temple with empty offerings correctly rejected.
+NOTICE:  Test 19 & 20 Passed: Main approval created pending associations with provenance; zero premature offerings.
+NOTICE:  Test 21 & 22 Passed: Temple A transferred 2 offerings atomically; Temple B remained pending with 0 offerings.
+NOTICE:  Test 23 & 24 Passed: Reapproval successfully reactivated offering and PRESERVED Pandit price (4,500).
+NOTICE:  Test 25 Passed: Repeated approval call exited idempotently.
+NOTICE:  Test 26 Passed: Application provenance prevents cross-application transfer.
+NOTICE:  Test 27 & 28 Passed: Mode pricing isolation verified across Home and Temple.
+NOTICE:  Test 29 Passed: Pandit owner pricing update succeeded under RLS.
+NOTICE:  Test 30 Passed: Non-owner Pandit write was denied under RLS.
+NOTICE:  Test 31 Passed: Rollback atomicity verified (neither association approval nor price transfer committed).
+NOTICE:  =============================================================
+NOTICE:  ALL 31 VERIFICATION SCENARIOS PASSED WITH ZERO FAILURES!
+NOTICE:  =============================================================
+NOTICE:  Rolling back test transaction. Zero production mutation.
+
+[2026-11-25 03:11:48] Total notices: 39
+[2026-11-25 03:11:48] Passed test notices count: 27
+[2026-11-25 03:11:48]   NOTICE:  Test 1 Passed: Home-only application submitted successfully.
+[2026-11-25 03:11:48]   NOTICE:  Test 2 Passed: Remote-only application submitted successfully.
+[2026-11-25 03:11:48]   NOTICE:  Test 3 Passed: Home + Remote application submitted successfully.
+[2026-11-25 03:11:48]   NOTICE:  Test 4 & 6 Passed: Temple-only application submitted with all scalar prices NULL.
+[2026-11-25 03:11:48]   NOTICE:  Test 5 Passed: Multiple temples with independent prices (3100 and 4100) submitted.
+[2026-11-25 03:11:48]   NOTICE:  Test 7 Passed: Pure Home/Remote application with no Temple Puja submitted.
+[2026-11-25 03:11:48]   NOTICE:  Test 8 Passed: Mixed Home + Temple offering submitted.
+[2026-11-25 03:11:48]   NOTICE:  Test 9 Passed: Invalid temple UUID correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 10 Passed: Unselected temple in temple_offerings correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 11 Passed: Unselected Puja in temple_offerings correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 12 Passed: Puja without Temple mode correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 13 Passed: String price correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 14 Passed: Zero and negative prices correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 15 Passed: Missing mode price correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 16 Passed: Inactive temple correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 17 Passed: Inactive Puja catalog entry correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 18 Passed: Selected temple with empty offerings correctly rejected.
+[2026-11-25 03:11:48]   NOTICE:  Test 19 & 20 Passed: Main approval created pending associations with provenance; zero premature offerings.
+[2026-11-25 03:11:48]   NOTICE:  Test 21 & 22 Passed: Temple A transferred 2 offerings atomically; Temple B remained pending with 0 offerings.
+[2026-11-25 03:11:48]   NOTICE:  Test 23 & 24 Passed: Reapproval successfully reactivated offering and PRESERVED Pandit price (4,500).
+[2026-11-25 03:11:48]   NOTICE:  Test 25 Passed: Repeated approval call exited idempotently.
+[2026-11-25 03:11:48]   NOTICE:  Test 26 Passed: Application provenance prevents cross-application transfer.
+[2026-11-25 03:11:48]   NOTICE:  Test 27 & 28 Passed: Mode pricing isolation verified across Home and Temple.
+[2026-11-25 03:11:48]   NOTICE:  Test 29 Passed: Pandit owner pricing update succeeded under RLS.
+[2026-11-25 03:11:48]   NOTICE:  Test 30 Passed: Non-owner Pandit write was denied under RLS.
+[2026-11-25 03:11:48]   NOTICE:  Test 31 Passed: Rollback atomicity verified (neither association approval nor price transfer committed).
+[2026-11-25 03:11:48]   NOTICE:  ALL 31 VERIFICATION SCENARIOS PASSED WITH ZERO FAILURES!
+[2026-11-25 03:11:48] FAILED TESTS DETECTED: 1
+[2026-11-25 03:11:48]   NOTICE:  ALL 31 VERIFICATION SCENARIOS PASSED WITH ZERO FAILURES!
+[2026-11-25 03:11:48] ALL 31 PASSED BANNER PRESENT: True
+[2026-11-25 03:11:48] >>> STEP 5: Executing Diagnostic Query legacy_temple_pricing_backfill_diagnostic.sql <<<
+[2026-11-25 03:11:48] Executing SQL file: C:\Projects\KashiVeda\supabase\queries\legacy_temple_pricing_backfill_diagnostic.sql
+[2026-11-25 03:11:48] SQL file executed in 0.19s (code 0)
+[2026-11-25 03:11:48] Diagnostic return code: 0
+[2026-11-25 03:11:48] Diagnostic stdout (sample):
+ affected_pandits_count | approved_active_associations_count | legacy_temple_prices_count | existing_per_temple_offerings_count | conflicting_records_count | proposed_rows_to_insert_count | pandits_distributing_to_multiple_temples_count | multi_temple_distribution_details | protected_conflicts_preview | proposed_new_rows_preview 
+------------------------+------------------------------------+----------------------------+-------------------------------------+---------------------------+-------------------------------+------------------------------------------------+-----------------------------------+-----------------------------+---------------------------
+                      0 |                                  0 |                          0 |                                   0 |                         0 |                             0 |                                              0 | []                                | []                          | []
+(1 row)
+
+
+[2026-11-25 03:11:48] >>> Full verification pipeline complete! Results saved to C:\Projects\KashiVeda\scratch\verification_results.json <<<

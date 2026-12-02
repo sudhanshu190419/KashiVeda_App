@@ -146,7 +146,7 @@ describe("M6 Vedic Astrology Subscription & Content Test Suite", () => {
     plan_id: "plan-monthly-1",
     payment_order_id: "po-sub-123",
     starts_at: "2026-10-01T00:00:00Z",
-    ends_at: "2026-10-31T23:59:59Z",
+    ends_at: "2026-12-31T23:59:59Z",
     status: "active",
     created_at: "2026-10-01T00:00:00Z",
     plan: samplePlan,

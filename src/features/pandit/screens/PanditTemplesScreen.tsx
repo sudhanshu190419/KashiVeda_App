@@ -1,5 +1,5 @@
 // src/features/pandit/screens/PanditTemplesScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   Button,
   Card,
@@ -18,33 +18,37 @@ import {
   ScreenContainer,
   Text,
 } from "../../../shared/components/ui/index.ts";
-import { colors, radius, spacing } from "../../../shared/theme/index.ts";
+import { colors, radius, spacing, useTheme } from "../../../shared/theme/index.ts";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { Temple } from "../../booking/types/booking.types.ts";
 import { panditTempleService } from "../services/panditTempleService.ts";
 import { PanditTemplePujasModal } from "../components/PanditTemplePujasModal.tsx";
+import { PanditAddTempleModal } from "../components/PanditAddTempleModal.tsx";
 import {
   PanditTempleAssociation,
+  PanditTempleEligiblePuja,
   TempleAdditionRequest,
 } from "../types/temple.types.ts";
 
 export const PanditTemplesScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { panditProfile } = useAuth();
+  const { colors: themeColors, isDark } = useTheme();
 
   const [associations, setAssociations] = useState<PanditTempleAssociation[]>([]);
   const [activeCatalog, setActiveCatalog] = useState<Temple[]>([]);
+  const [eligiblePujas, setEligiblePujas] = useState<PanditTempleEligiblePuja[]>([]);
   const [additionRequests, setAdditionRequests] = useState<TempleAdditionRequest[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   // Modals
-  const [showAssociateModal, setShowAssociateModal] = useState<boolean>(false);
+  const [showAddTempleModal, setShowAddTempleModal] = useState<boolean>(false);
+  const [resubmitAssoc, setResubmitAssoc] = useState<PanditTempleAssociation | null>(null);
+  const [preselectedTempleId, setPreselectedTempleId] = useState<string | null>(null);
   const [showSuggestModal, setShowSuggestModal] = useState<boolean>(false);
   const [showPricingModal, setShowPricingModal] = useState<boolean>(false);
   const [pricingModalAssoc, setPricingModalAssoc] = useState<PanditTempleAssociation | null>(null);
-  const [selectedTempleId, setSelectedTempleId] = useState<string>("");
-  const [submittingAssoc, setSubmittingAssoc] = useState<boolean>(false);
 
   // Suggest New Temple Form State
   const [newName, setNewName] = useState<string>("");
@@ -58,14 +62,16 @@ export const PanditTemplesScreen: React.FC = () => {
     if (!panditProfile?.id) return;
     try {
       setLoading(true);
-      const [assocRes, catalogRes, reqRes] = await Promise.all([
+      const [assocRes, catalogRes, reqRes, pujasRes] = await Promise.all([
         panditTempleService.fetchMyTempleAssociations(panditProfile.id),
         panditTempleService.fetchActiveTemples(),
         panditTempleService.fetchMyTempleRequests(panditProfile.id),
+        panditTempleService.fetchTempleEligibleBasePujas(panditProfile.id),
       ]);
       setAssociations(assocRes);
       setActiveCatalog(catalogRes);
       setAdditionRequests(reqRes);
+      setEligiblePujas(pujasRes);
     } catch (err: any) {
       Alert.alert("Error", err?.message || "Failed to load temple data.");
     } finally {
@@ -74,35 +80,14 @@ export const PanditTemplesScreen: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    loadAll();
-  }, [panditProfile?.id]);
-
-  const handleRequestAssociation = async () => {
-    if (!panditProfile?.id || !selectedTempleId) {
-      Alert.alert("Notice", "Please select a temple from the list.");
-      return;
-    }
-
-    setSubmittingAssoc(true);
-    try {
-      await panditTempleService.requestTempleAssociation(
-        panditProfile.id,
-        selectedTempleId
-      );
-      Alert.alert(
-        "Request Submitted",
-        "Your temple affiliation request has been submitted for administrative review."
-      );
-      setShowAssociateModal(false);
-      setSelectedTempleId("");
-      loadAll();
-    } catch (err: any) {
-      Alert.alert("Submission Error", err?.message || "Failed to request affiliation.");
-    } finally {
-      setSubmittingAssoc(false);
-    }
-  };
+  // Re-fetch affiliations and catalog whenever screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      if (panditProfile?.id) {
+        loadAll();
+      }
+    }, [panditProfile?.id])
+  );
 
   const handleSuggestTemple = async () => {
     if (!panditProfile?.id) return;
@@ -161,11 +146,6 @@ export const PanditTemplesScreen: React.FC = () => {
     );
   };
 
-  const associatedTempleIds = new Set(associations.map((a) => a.temple_id));
-  const availableTemplesToRequest = activeCatalog.filter(
-    (t) => !associatedTempleIds.has(t.id)
-  );
-
   return (
     <ScreenContainer scrollable padded>
       <Header
@@ -177,11 +157,16 @@ export const PanditTemplesScreen: React.FC = () => {
       {/* Action Buttons */}
       <View style={styles.actionRow}>
         <Button
-          title="+ Add Temple Affiliation"
+          title="+ Add Another Temple"
           variant="primary"
           size="sm"
-          onPress={() => setShowAssociateModal(true)}
+          onPress={() => {
+            setResubmitAssoc(null);
+            setPreselectedTempleId(null);
+            setShowAddTempleModal(true);
+          }}
           style={styles.actionBtn}
+          testID="btn-add-another-temple"
         />
         <Button
           title="Suggest New Temple"
@@ -212,7 +197,7 @@ export const PanditTemplesScreen: React.FC = () => {
                 You have not registered any temple affiliations yet.
               </Text>
               <Text variant="caption" color={colors.textSecondary} style={styles.emptySubtext}>
-                Tap &quot;+ Add Temple Affiliation&quot; to choose from active temples in Varanasi, Ayodhya, and Kashi kshetra.
+                Tap &quot;+ Add Another Temple&quot; to choose from active temples in Varanasi, Ayodhya, and Kashi kshetra.
               </Text>
             </Card>
           ) : (
@@ -256,6 +241,7 @@ export const PanditTemplesScreen: React.FC = () => {
                     </View>
                   </View>
 
+                  {/* Approved Temple Action: Configure Pricing */}
                   {assoc.status === "approved" && assoc.is_active && (
                     <View style={styles.cardFooterRow}>
                       <Text variant="caption" color={colors.textSecondary}>
@@ -276,14 +262,80 @@ export const PanditTemplesScreen: React.FC = () => {
                     </View>
                   )}
 
-                  {assoc.status === "rejected" && assoc.rejection_reason && (
-                    <View style={styles.rejectionBox}>
-                      <Text variant="captionMedium" color={colors.error}>
-                        Feedback: {assoc.rejection_reason}
-                      </Text>
+                  {/* Proposed Rituals Preview (Pending or Rejected) */}
+                  {(assoc.status === "pending" || assoc.status === "rejected") &&
+                    assoc.staged_offerings &&
+                    Object.keys(assoc.staged_offerings).length > 0 && (
+                      <View style={styles.offeringsPreviewBox}>
+                        <Text
+                          variant="captionMedium"
+                          color={assoc.status === "pending" ? colors.primary : themeColors.textMuted}
+                          style={{ fontWeight: "700", marginBottom: 4 }}
+                        >
+                          {assoc.status === "pending" ? "Proposed Ritual Offerings" : "Previously Proposed"}{" "}
+                          ({Object.keys(assoc.staged_offerings).length} {Object.keys(assoc.staged_offerings).length === 1 ? "Ritual" : "Rituals"}):
+                        </Text>
+                        {Object.entries(assoc.staged_offerings).map(([pujaId, price]) => {
+                          const puja = eligiblePujas.find((p) => p.puja_service_id === pujaId);
+                          return (
+                            <View key={pujaId} style={styles.offeringPreviewRow}>
+                              <Text
+                                variant="caption"
+                                color={assoc.status === "pending" ? themeColors.textPrimary : themeColors.textMuted}
+                                style={{ flex: 1 }}
+                              >
+                                • {puja?.puja_service?.name || "Vedic Ritual"}
+                              </Text>
+                              <Text
+                                variant="captionMedium"
+                                color={assoc.status === "pending" ? colors.primary : themeColors.textMuted}
+                                style={{ fontWeight: "700", fontFamily: "monospace" }}
+                              >
+                                ₹{Number(price).toLocaleString("en-IN")}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                  {/* Rejected State: Feedback + Resubmit Button */}
+                  {assoc.status === "rejected" && (
+                    <View style={styles.rejectedCardFooter}>
+                      {assoc.rejection_reason && (
+                        <View style={styles.rejectionBox}>
+                          <Text variant="captionMedium" color={colors.error}>
+                            Feedback: {assoc.rejection_reason}
+                          </Text>
+                        </View>
+                      )}
+                      <View style={styles.cardFooterRow}>
+                        <TouchableOpacity
+                          onPress={() => handleRemoveAssociation(assoc.id, templeName)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <Text variant="captionMedium" color={colors.textSecondary}>
+                            Dismiss Request
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setResubmitAssoc(assoc);
+                            setShowAddTempleModal(true);
+                          }}
+                          style={styles.resubmitBtn}
+                          activeOpacity={0.7}
+                          testID={`resubmit-temple-request-${assoc.id}`}
+                        >
+                          <Text variant="captionMedium" color="#FFFFFF" style={{ fontWeight: "700" }}>
+                            Resubmit Request ↺
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   )}
 
+                  {/* Pending State: Awaiting Approval + Cancel Option */}
                   {assoc.status === "pending" && (
                     <View style={styles.cardFooterRow}>
                       <Text variant="caption" color={colors.textSecondary}>
@@ -309,135 +361,130 @@ export const PanditTemplesScreen: React.FC = () => {
               <Text variant="h3" style={styles.sectionTitle}>
                 Suggested Temple Additions ({additionRequests.length})
               </Text>
-              {additionRequests.map((req) => (
-                <Card key={req.id} variant="outlined" style={styles.requestCard}>
-                  <View style={styles.requestRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text variant="bodyMedium">{req.name}</Text>
-                      <Text variant="caption" color={colors.textSecondary}>
-                        {req.address ? `${req.address}, ` : ""}{req.city}, {req.state}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        {
-                          backgroundColor:
-                            req.status === "approved"
-                              ? "rgba(16, 185, 129, 0.1)"
-                              : req.status === "rejected"
-                              ? "rgba(239, 68, 68, 0.1)"
-                              : "rgba(245, 158, 11, 0.1)",
-                        },
-                      ]}
-                    >
-                      <Text
-                        variant="captionMedium"
-                        style={{
-                          color:
-                            req.status === "approved"
-                              ? colors.success
-                              : req.status === "rejected"
-                              ? colors.error
-                              : colors.warning,
-                        }}
+              {additionRequests.map((req) => {
+                const existingAssocForSuggested = req.created_temple_id
+                  ? associations.find((a) => a.temple_id === req.created_temple_id)
+                  : undefined;
+
+                return (
+                  <Card key={req.id} variant="outlined" style={styles.requestCard}>
+                    <View style={styles.requestRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text variant="bodyMedium">{req.name}</Text>
+                        <Text variant="caption" color={colors.textSecondary}>
+                          {req.address ? `${req.address}, ` : ""}{req.city}, {req.state}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          {
+                            backgroundColor:
+                              req.status === "approved"
+                                ? "rgba(16, 185, 129, 0.1)"
+                                : req.status === "rejected"
+                                ? "rgba(239, 68, 68, 0.1)"
+                                : "rgba(245, 158, 11, 0.1)",
+                          },
+                        ]}
                       >
-                        {req.status === "approved"
-                          ? "Registered"
-                          : req.status === "rejected"
-                          ? "Declined"
-                          : "In Review"}
-                      </Text>
+                        <Text
+                          variant="captionMedium"
+                          style={{
+                            color:
+                              req.status === "approved"
+                                ? colors.success
+                                : req.status === "rejected"
+                                ? colors.error
+                                : colors.warning,
+                          }}
+                        >
+                          {req.status === "approved"
+                            ? "Approved for Catalog"
+                            : req.status === "rejected"
+                            ? "Declined"
+                            : "In Review"}
+                        </Text>
+                      </View>
                     </View>
-                  </View>
-                  {req.rejection_reason && (
-                    <Text variant="caption" color={colors.error} style={{ marginTop: 4 }}>
-                      Reason: {req.rejection_reason}
-                    </Text>
-                  )}
-                </Card>
-              ))}
+                    {req.rejection_reason && (
+                      <Text variant="caption" color={colors.error} style={{ marginTop: 4 }}>
+                        Reason: {req.rejection_reason}
+                      </Text>
+                    )}
+                    {req.status === "approved" && !existingAssocForSuggested && (
+                      <View style={styles.approvedSuggestionActionRow}>
+                        <Text variant="caption" color={colors.textSecondary} style={{ flex: 1, marginRight: spacing.xs }}>
+                          Temple registered! Configure Pujas to request your affiliation.
+                        </Text>
+                        <TouchableOpacity
+                          onPress={() => {
+                            setResubmitAssoc(null);
+                            setPreselectedTempleId(req.created_temple_id || null);
+                            setShowAddTempleModal(true);
+                          }}
+                          style={styles.configureSuggestionBtn}
+                          activeOpacity={0.7}
+                          testID={`btn-configure-approved-temple-${req.id}`}
+                        >
+                          <Text variant="captionMedium" color="#FFFFFF" style={{ fontWeight: "700" }}>
+                            Configure Offerings &amp; Request Affiliation →
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                    {req.status === "approved" && existingAssocForSuggested && (
+                      <View style={{ marginTop: 6, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border }}>
+                        <Text variant="caption" color={colors.textSecondary}>
+                          Affiliation Status:{" "}
+                          <Text
+                            variant="captionMedium"
+                            style={{
+                              color:
+                                existingAssocForSuggested.status === "approved"
+                                  ? colors.success
+                                  : existingAssocForSuggested.status === "rejected"
+                                  ? colors.error
+                                  : colors.warning,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {existingAssocForSuggested.status === "approved"
+                              ? "Approved & Active"
+                              : existingAssocForSuggested.status === "rejected"
+                              ? "Rejected"
+                              : "Pending Review"}
+                          </Text>
+                        </Text>
+                      </View>
+                    )}
+                  </Card>
+                );
+              })}
             </View>
           )}
         </View>
       )}
 
-      {/* Modal: Request Association with Active Temple */}
-      <Modal
-        visible={showAssociateModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowAssociateModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text variant="h3" style={styles.modalTitle}>
-              Select Consecrated Temple
-            </Text>
-            <Text variant="caption" color={colors.textSecondary} style={styles.modalSubtitle}>
-              Choose from the verified temple directory to request your ritual affiliation.
-            </Text>
-
-            <ScrollView style={[styles.modalList, { maxHeight: 320 }]}>
-              {availableTemplesToRequest.length === 0 ? (
-                <Text variant="caption" color={colors.textSecondary} style={{ textAlign: "center", padding: 20 }}>
-                  You are already associated with or have requested all active temples.
-                </Text>
-              ) : (
-                availableTemplesToRequest.map((t) => {
-                  const isSelected = selectedTempleId === t.id;
-                  return (
-                    <TouchableOpacity
-                      key={t.id}
-                      style={[
-                        styles.templeSelectItem,
-                        isSelected && styles.templeSelectItemSelected,
-                      ]}
-                      onPress={() => setSelectedTempleId(t.id)}
-                    >
-                      <Text style={{ fontSize: 16, marginRight: 10 }}>🏛️</Text>
-                      <View style={{ flex: 1 }}>
-                        <Text variant="bodyMedium" style={{ fontWeight: isSelected ? "700" : "500" }}>
-                          {t.name}
-                        </Text>
-                        <Text variant="caption" color={colors.textSecondary}>
-                          {t.address ? `${t.address}, ` : ""}{t.city}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.radioCircle,
-                          isSelected && styles.radioCircleSelected,
-                        ]}
-                      >
-                        {isSelected && <View style={styles.radioInner} />}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
-
-            <View style={styles.modalBtnRow}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                size="sm"
-                onPress={() => setShowAssociateModal(false)}
-                style={{ flex: 1, marginRight: spacing.sm }}
-              />
-              <Button
-                title={submittingAssoc ? "Submitting..." : "Submit Request"}
-                variant="primary"
-                size="sm"
-                onPress={handleRequestAssociation}
-                disabled={submittingAssoc || !selectedTempleId}
-                style={{ flex: 1 }}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* Modal: Request Association or Resubmit Rejected Association */}
+      <PanditAddTempleModal
+        visible={showAddTempleModal}
+        activeCatalog={activeCatalog}
+        eligiblePujas={eligiblePujas}
+        existingAssociations={associations}
+        existingAssociationForResubmit={resubmitAssoc}
+        initialTempleId={preselectedTempleId}
+        onClose={() => {
+          setShowAddTempleModal(false);
+          setResubmitAssoc(null);
+          setPreselectedTempleId(null);
+        }}
+        onSuccess={() => {
+          setPreselectedTempleId(null);
+          loadAll();
+        }}
+        onSuggestNewTemple={() => setShowSuggestModal(true)}
+      />
 
       {/* Modal: Suggest New Temple */}
       <Modal
@@ -742,5 +789,42 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(239, 68, 68, 0.1)",
     borderRadius: radius.sm,
     marginBottom: spacing.sm,
+  },
+  offeringsPreviewBox: {
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: "rgba(150, 150, 150, 0.08)",
+    borderRadius: radius.sm,
+  },
+  offeringPreviewRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 2,
+  },
+  rejectedCardFooter: {
+    marginTop: spacing.xs,
+  },
+  resubmitBtn: {
+    backgroundColor: colors.primary,
+    paddingVertical: 6,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+  },
+  approvedSuggestionActionRow: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    flexDirection: "column",
+    gap: 6,
+  },
+  configureSuggestionBtn: {
+    backgroundColor: colors.primary,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

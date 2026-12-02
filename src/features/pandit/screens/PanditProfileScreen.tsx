@@ -354,6 +354,27 @@ export const PanditProfileScreen: React.FC = () => {
         </View>
       </Card>
 
+      {/* Notification Preferences Card (Phase 3) */}
+      <Card variant="elevated" style={styles.earningsCard}>
+        <View style={styles.earningsRow}>
+          <View style={styles.earningsTextWrap}>
+            <Text variant="overline" color={colors.primary}>
+              NOTIFICATIONS
+            </Text>
+            <Text variant="h3">Reminder Preferences</Text>
+            <Text variant="caption" color={colors.textSecondary}>
+              Choose which Puja, online session and astrology reminders you receive in the app.
+            </Text>
+          </View>
+          <Button
+            title="Manage &gt;"
+            variant="outline"
+            size="sm"
+            onPress={() => navigation.navigate("PanditNotificationSettings")}
+          />
+        </View>
+      </Card>
+
       {/* Astrological Consultations: Janam Kundli Settings Card */}
       <Card variant="elevated" style={styles.kundliCard}>
         <View style={styles.kundliRow}>

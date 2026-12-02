@@ -1,4 +1,5 @@
 // src/features/astrology/screens/index.ts
+export * from "./DailyHoroscopeScreen.tsx";
 export * from "./AstrologyScreen.tsx";
 export * from "./AstrologyPlanDetailScreen.tsx";
 export * from "./AstrologySubscriptionScreen.tsx";

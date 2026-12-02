@@ -2,7 +2,7 @@
 import { BookingStatus, LineItemType } from "../../booking/types/booking.types.ts";
 import { ServiceMode } from "../../discovery/types/discovery.ts";
 
-export type PanditVerificationStatus = "pending" | "verified" | "rejected" | "approved";
+export type PanditVerificationStatus = "pending" | "verified" | "rejected" | "approved" | "suspended";
 export type PanditPublicStatus = "available" | "unavailable" | "hidden" | "currently_unavailable";
 
 export interface PanditProfile {

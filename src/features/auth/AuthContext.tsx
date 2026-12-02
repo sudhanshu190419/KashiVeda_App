@@ -21,6 +21,7 @@ import {
 import { authService } from "./services/authService.ts";
 import { dailyRashiService } from "../astrology/services/dailyRashiService.ts";
 import { astrologyEventBus } from "../astrology/services/astrologyEventBus.ts";
+import { deviceTokenService } from "../notifications/services/deviceTokenService.ts";
 
 const ASYNC_STORAGE_ACTIVE_MODE_KEY = "@kashiveda_active_mode";
 const FOREGROUND_REFRESH_THROTTLE_MS = 30_000;
@@ -324,6 +325,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       astrologyEventBus.emit("ENTITLEMENT_INVALIDATED", { userId: departingUserId });
       await dailyRashiService.clearSessionCache(departingUserId).catch(() => {});
 
+      // Phase 7C: Revoke Android FCM device token before auth session terminates
+      await deviceTokenService.revokeDeviceToken().catch((err) => {
+        if (__DEV__) {
+          console.warn("Failed to revoke device token on logout:", err);
+        }
+      });
+
       await supabase.auth.signOut();
       await AsyncStorage.removeItem(ASYNC_STORAGE_ACTIVE_MODE_KEY).catch(() => {});
       setSession(null);
@@ -350,6 +358,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       astrologyEventBus.emit("ENTITLEMENT_INVALIDATED", { userId: departingUserId });
       await dailyRashiService.clearSessionCache(departingUserId).catch(() => {});
+
+      // Phase 7C: Revoke Android FCM device token before account deletion
+      await deviceTokenService.revokeDeviceToken().catch((err) => {
+        if (__DEV__) {
+          console.warn("Failed to revoke device token on deleteAccount:", err);
+        }
+      });
 
       await authService.deleteAccount();
       await AsyncStorage.removeItem(ASYNC_STORAGE_ACTIVE_MODE_KEY).catch(() => {});

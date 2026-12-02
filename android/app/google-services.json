@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "321671148314",
+    "project_id": "kashiveda-87bf7",
+    "storage_bucket": "kashiveda-87bf7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:321671148314:android:e6db8b7f736d7d41deb2a3",
+        "android_client_info": {
+          "package_name": "com.kashiveda"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBLfoceuQuLhhJpJcYFbTOnikeSKzAqXOM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

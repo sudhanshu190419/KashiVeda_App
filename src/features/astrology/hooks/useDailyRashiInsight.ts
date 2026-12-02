@@ -14,6 +14,7 @@ import {
   RashiDefinition,
 } from "../types/rashi.types.ts";
 import { astrologyEventBus, AstrologyEventPayload } from "../services/astrologyEventBus.ts";
+import { useLanguage } from "../../../shared/i18n/index.ts";
 
 const DEDUPLICATION_INTERVAL_MS = 2000;
 
@@ -34,6 +35,7 @@ export interface UseDailyRashiInsightResult {
 
 export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsightResult {
   const { user } = useAuth();
+  const { language } = useLanguage();
 
   const [selectedRashiId, setSelectedRashiId] = useState<number>(initialRashiId || 1);
   const [insight, setInsight] = useState<DailyRashiInsight | null>(null);
@@ -46,11 +48,12 @@ export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsi
 
   const latestSaveIdRef = useRef<number>(0);
 
-  // Concurrency, session-identity, selected-rashi, date, and lifecycle synchronization refs
+  // Concurrency, session-identity, selected-rashi, date, language, and lifecycle synchronization refs
   const isMountedRef = useRef<boolean>(true);
   const activeUserIdRef = useRef<string | null>(user?.id || null);
   const activeRashiIdRef = useRef<number>(initialRashiId || 1);
   const activeInsightDateRef = useRef<string | null>(null);
+  const activeLanguageRef = useRef<string>(language === "hi" ? "hi" : "en");
   const latestRequestIdRef = useRef<number>(0);
   const lastFetchTimeRef = useRef<number>(0);
   const inFlightKeyRef = useRef<string | null>(null);
@@ -107,19 +110,22 @@ export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsi
       const isRevalidate = options?.revalidate ?? false;
       const now = Date.now();
       const currentIndianDate = getIndianCalendarDate();
+      const requestLanguage = language === "hi" ? "hi" : "en";
       const dateChanged = activeInsightDateRef.current !== currentIndianDate;
+      const languageChanged = activeLanguageRef.current !== requestLanguage;
       const requestUserId = user?.id || null;
-      const requestKey = `${requestUserId}:${targetRashiId}:${currentIndianDate}`;
+      const requestKey = `${requestUserId}:${targetRashiId}:${currentIndianDate}:${requestLanguage}`;
 
-      // Deduplication check: only deduplicate if identical rashi, date, and user is already in-flight
-      // or was fetched within the deduplication window (unless force refresh or date changed)
-      if (!isForce && !dateChanged) {
+      // Deduplication check: only deduplicate if identical rashi, date, language, and user is already in-flight
+      // or was fetched within the deduplication window (unless force refresh, date, or language changed)
+      if (!isForce && !dateChanged && !languageChanged) {
         if (inFlightKeyRef.current === requestKey && inFlightPromiseRef.current) {
           return inFlightPromiseRef.current;
         }
         if (
           activeRashiIdRef.current === targetRashiId &&
           activeInsightDateRef.current === currentIndianDate &&
+          activeLanguageRef.current === requestLanguage &&
           now - lastFetchTimeRef.current < DEDUPLICATION_INTERVAL_MS
         ) {
           return;
@@ -128,10 +134,12 @@ export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsi
 
       const requestId = ++latestRequestIdRef.current;
       const requestDate = currentIndianDate;
-      const requestLanguage = "en";
 
-      // If the Indian calendar date rolled over, invalidate previous day's content immediately
-      if (activeInsightDateRef.current && activeInsightDateRef.current !== requestDate) {
+      // If the Indian calendar date or language changed, invalidate previous content immediately
+      if (
+        (activeInsightDateRef.current && activeInsightDateRef.current !== requestDate) ||
+        (activeLanguageRef.current && activeLanguageRef.current !== requestLanguage)
+      ) {
         setInsight(null);
         activeInsightDateRef.current = null;
       }
@@ -177,6 +185,7 @@ export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsi
           }
 
           activeInsightDateRef.current = requestDate;
+          activeLanguageRef.current = requestLanguage;
           setIsEntitled(result.is_entitled);
           setIsUnverifiedOffline(!!result.is_unverified);
           setInsight(result.content);
@@ -382,11 +391,11 @@ export function useDailyRashiInsight(initialRashiId?: number): UseDailyRashiInsi
     };
   }, [initialRashiId, user?.id]);
 
-  // 6. Automatic loading when selected Rashi or user identity changes
+  // 6. Automatic loading when selected Rashi, user identity, or language changes
   useEffect(() => {
     activeRashiIdRef.current = selectedRashiId;
     executeGuardedFetch(selectedRashiId);
-  }, [selectedRashiId, user?.id, executeGuardedFetch]);
+  }, [selectedRashiId, user?.id, language, executeGuardedFetch]);
 
   // 7. User selects a different Rashi: Immediate invalidation of prior in-flight requests
   const selectRashi = useCallback(

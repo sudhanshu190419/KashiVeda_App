@@ -961,18 +961,24 @@ export const useCustomerLocation = (isHi: boolean = false): UseCustomerLocationR
         ? currentAddress.city.trim()
         : "";
     const locality = currentAddress.address_line1?.split(",")[0]?.trim();
+    const isLocalityGeneric =
+      !locality ||
+      locality.toLowerCase() === cleanCity.toLowerCase() ||
+      locality.toLowerCase().includes("current location") ||
+      locality.toLowerCase().includes("वर्तमान स्थान") ||
+      /^[A-Za-z0-9#\-\/\s]{1,6}$/.test(locality);
 
     if (cleanCity) {
-      if (
-        locality &&
-        locality.toLowerCase() !== cleanCity.toLowerCase() &&
-        !/^[A-Za-z0-9#\-\/\s]{1,6}$/.test(locality)
-      ) {
+      if (!isLocalityGeneric) {
         locationLabel = `${locality}, ${cleanCity}`;
       } else {
         locationLabel = cleanCity;
       }
-    } else if (locality) {
+    } else if (
+      locality &&
+      !locality.toLowerCase().includes("current location") &&
+      !locality.toLowerCase().includes("वर्तमान स्थान")
+    ) {
       locationLabel = locality;
     }
   }

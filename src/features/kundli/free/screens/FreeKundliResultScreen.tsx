@@ -112,7 +112,7 @@ export const FreeKundliResultScreen: React.FC = () => {
         // Non-blocking fallback
       }
     }
-    navigation.navigate("Astrology" as any);
+    navigation.navigate("DailyHoroscope" as any, { initialRashiId: detectedRashiId });
   };
 
   const handleOrderHandwritten = () => {

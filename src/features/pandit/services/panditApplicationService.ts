@@ -77,6 +77,7 @@ export const panditApplicationService = {
           : null,
       service_modes: data.service_modes || ["in_person"],
       selected_temple_ids: data.selected_temple_ids || [],
+      temple_offerings: data.temple_offerings || {},
       documents: data.documents || [],
       status: "draft",
       reviewed_by: null,
@@ -142,40 +143,131 @@ export const panditApplicationService = {
 
   /**
    * Uploads an onboarding document to the private pandit-documents bucket.
-   * Path convention: applications/{user_id}/{document_type}_{timestamp}.{ext}
+   * Path convention: applications/{user_id}/{document_type}_{timestamp}_{random}_{filename}
    */
   async uploadDocument(
     userId: string,
     documentType: PanditApplicationDocumentType,
-    file: { uri: string; name: string; type: string }
+    file: { uri: string; name?: string | null; type?: string | null; size?: number | null }
   ): Promise<PanditApplicationDocument> {
+    if (!userId || typeof userId !== "string" || userId.trim() === "" || userId === "temp") {
+      throw new Error("Authenticated user ID is required for document upload.");
+    }
     if (!file || !file.uri) {
       throw new Error("Invalid file: URI is required");
     }
 
-    const extension = (file.name?.split(".").pop() || "").toLowerCase();
-    const allowedExtensions = ["pdf", "jpg", "jpeg", "png", "webp"];
-    if (!allowedExtensions.includes(extension)) {
-      throw new Error(`Invalid file type: ${file.name}. Allowed formats: PDF, JPG, PNG, WEBP`);
-    }
-
-    const cleanFileName = file.name?.replace(/[^a-zA-Z0-9._-]/g, "_") || `doc.${extension}`;
-    const storagePath = `applications/${userId}/${documentType}_${Date.now()}_${cleanFileName}`;
-
-    // Read the file as array buffer or blob
-    const response = await fetch(file.uri);
-    const blob = await response.blob();
-
     const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
-    if (blob.size > MAX_SIZE_BYTES) {
-      throw new Error(`File size exceeds 10MB limit (size: ${(blob.size / (1024 * 1024)).toFixed(1)}MB)`);
+
+    // 1. Pre-check file size if exposed by document picker (>10MB limit).
+    // Note: We do NOT reject size <= 0 or undefined at this stage because Android SAF virtual/cloud
+    // providers (e.g. Google Drive, OneDrive) may report size as 0 or undefined before local streaming.
+    // The authoritative file size is validated below on the actual ArrayBuffer.
+    if (typeof file.size === "number" && file.size > MAX_SIZE_BYTES) {
+      throw new Error(
+        `File size exceeds 10MB limit (size: ${(file.size / (1024 * 1024)).toFixed(1)}MB)`
+      );
     }
 
+    // 2. Validate extension and MIME type
+    const rawFileName = file.name || "";
+    const rawExtension = (rawFileName.split(".").pop() || "").toLowerCase();
+    const allowedExtensions = ["pdf", "jpg", "jpeg", "png", "webp"];
+
+    // Explicit HEIC/HEIF check: Supabase Storage bucket 'pandit-documents' strictly restricts
+    // allowed MIME types to PDF, JPG, PNG, and WEBP. Reject HEIC early with actionable guidance.
+    if (
+      rawExtension === "heic" ||
+      rawExtension === "heif" ||
+      file.type === "image/heic" ||
+      file.type === "image/heif"
+    ) {
+      throw new Error(
+        "HEIC/HEIF photo format is not supported. Please select or convert your document to PDF, JPG, PNG, or WEBP."
+      );
+    }
+
+    if (rawFileName.includes(".") && !allowedExtensions.includes(rawExtension)) {
+      throw new Error(
+        `Invalid file type: ${rawFileName}. Allowed formats: PDF, JPG, PNG, WEBP`
+      );
+    }
+
+    const allowedMimeTypes = [
+      "application/pdf",
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+    ];
+
+    if (file.type && file.type !== "application/octet-stream" && !allowedMimeTypes.includes(file.type.toLowerCase())) {
+      throw new Error(
+        `Invalid MIME type: ${file.type}. Allowed formats: PDF, JPG, PNG, WEBP`
+      );
+    }
+
+    // If no valid extension found from filename, infer from MIME type
+    let effectiveExt = rawExtension;
+    if (!allowedExtensions.includes(effectiveExt)) {
+      if (file.type === "application/pdf") effectiveExt = "pdf";
+      else if (file.type === "image/png") effectiveExt = "png";
+      else if (file.type === "image/webp") effectiveExt = "webp";
+      else if (file.type === "image/jpeg" || file.type === "image/jpg") effectiveExt = "jpg";
+      else {
+        throw new Error("Could not determine valid document format. Allowed formats: PDF, JPG, PNG, WEBP");
+      }
+    }
+
+    // 3. Read the file into ArrayBuffer using React Native-compatible fetch
+    let response: Response;
+    try {
+      response = await fetch(file.uri);
+    } catch {
+      throw new Error(
+        "Could not read the selected file from the document provider. If using cloud storage (e.g. Google Drive), please ensure the file is downloaded locally or try again."
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(`Failed to read document from provider: HTTP ${response.status}`);
+    }
+
+    let arrayBuffer: ArrayBuffer;
+    try {
+      arrayBuffer = await response.arrayBuffer();
+    } catch {
+      throw new Error("Failed to process document content. Please try another file.");
+    }
+
+    if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+      throw new Error("Selected file is empty (0 bytes). Please choose a valid file.");
+    }
+    if (arrayBuffer.byteLength > MAX_SIZE_BYTES) {
+      throw new Error(
+        `File size exceeds 10MB limit (size: ${(arrayBuffer.byteLength / (1024 * 1024)).toFixed(1)}MB)`
+      );
+    }
+
+    // 4. Construct sanitized collision-resistant storage path
+    const sanitizedBase = (file.name || `document.${effectiveExt}`)
+      .replace(/[^a-zA-Z0-9._-]/g, "_");
+    const randomSuffix = Math.random().toString(36).substring(2, 8);
+    const storagePath = `applications/${userId}/${documentType}_${Date.now()}_${randomSuffix}_${sanitizedBase}`;
+
+    // 5. Determine resolved MIME type for upload
+    let contentType = file.type || "application/octet-stream";
+    if (effectiveExt === "pdf") contentType = "application/pdf";
+    else if (effectiveExt === "jpg" || effectiveExt === "jpeg") contentType = "image/jpeg";
+    else if (effectiveExt === "png") contentType = "image/png";
+    else if (effectiveExt === "webp") contentType = "image/webp";
+
+    // 6. Upload binary ArrayBuffer to private 'pandit-documents' bucket
     const { error: uploadError } = await supabase.storage
       .from("pandit-documents")
-      .upload(storagePath, blob, {
-        contentType: file.type || "application/octet-stream",
-        upsert: true,
+      .upload(storagePath, arrayBuffer, {
+        contentType,
+        upsert: false,
       });
 
     if (uploadError) {
@@ -185,9 +277,35 @@ export const panditApplicationService = {
     return {
       document_type: documentType,
       storage_path: storagePath,
-      original_name: file.name,
+      original_name: file.name || sanitizedBase,
       uploaded_at: new Date().toISOString(),
     };
+  },
+
+  /**
+   * Safely deletes an onboarding document from the private pandit-documents bucket.
+   * Enforces that the storagePath belongs to applications/{userId}/ to protect applicant isolation.
+   */
+  async deleteDocument(userId: string, storagePath: string): Promise<void> {
+    if (!userId || typeof userId !== "string" || userId.trim() === "" || userId === "temp") {
+      throw new Error("Authenticated user ID is required for document deletion.");
+    }
+    if (!storagePath || typeof storagePath !== "string") {
+      throw new Error("Storage path is required for document deletion.");
+    }
+
+    const expectedPrefix = `applications/${userId}/`;
+    if (!storagePath.startsWith(expectedPrefix)) {
+      throw new Error("Unauthorized: Document does not belong to the authenticated applicant.");
+    }
+
+    const { error } = await supabase.storage
+      .from("pandit-documents")
+      .remove([storagePath]);
+
+    if (error) {
+      throw new Error(`Failed to delete document from storage: ${error.message}`);
+    }
   },
 
   /**

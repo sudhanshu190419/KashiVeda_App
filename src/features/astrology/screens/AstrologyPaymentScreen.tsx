@@ -183,7 +183,11 @@ export const AstrologyPaymentScreen: React.FC = () => {
   };
 
   const handleGoToAstrologyHub = () => {
-    navigation.replace("Astrology");
+    if (route.params?.returnTo === "DailyHoroscope") {
+      navigation.replace("DailyHoroscope" as any);
+    } else {
+      navigation.replace("Astrology");
+    }
   };
 
   const formattedAmount = formatCurrency(amount);
@@ -252,7 +256,7 @@ export const AstrologyPaymentScreen: React.FC = () => {
             </View>
 
             <Button
-              title="Access Cosmic Insights"
+              title={route.params?.returnTo === "DailyHoroscope" ? "Access Daily Horoscope" : "Access Cosmic Insights"}
               onPress={handleGoToAstrologyHub}
               style={styles.actionBtn}
             />

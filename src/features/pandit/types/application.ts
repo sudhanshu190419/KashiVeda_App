@@ -48,6 +48,7 @@ export interface PanditApplication {
   kundli_turnaround_days?: number | null;
   service_modes: string[];
   selected_temple_ids?: string[];
+  temple_offerings?: Record<string, Record<string, number>>;
   documents: PanditApplicationDocument[];
   status: PanditApplicationStatus;
   rejection_reason?: string | null;

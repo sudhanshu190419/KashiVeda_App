@@ -41,11 +41,14 @@ import {
   AstrologyPlanDetailScreen,
   AstrologyScreen,
   AstrologySubscriptionScreen,
+  DailyHoroscopeScreen,
 } from "../features/astrology/index.ts";
-import { ProfileScreen } from "../features/auth/index.ts";
+import { ProfileScreen, NotificationsScreen } from "../features/auth/index.ts";
+import { NotificationPreferencesScreen } from "../features/notifications/index.ts";
 import { PanditApplicationWizardScreen, PanditApplicationStatusScreen } from "../features/pandit/index.ts";
 import { TemplesScreen, TempleDetailScreen } from "../features/temple/index.ts";
 import { CustomerBottomTabBar } from "./CustomerBottomTabBar.tsx";
+import { useTheme } from "../shared/theme/index.ts";
 import {
   CustomerStackParamList,
   CustomerTabParamList,
@@ -102,13 +105,25 @@ const CustomerTabNavigator: React.FC = () => {
 };
 
 export const CustomerNavigator: React.FC = () => {
+  const { colors } = useTheme();
+
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
+        animation: "slide_from_right",
+        contentStyle: {
+          backgroundColor: colors.surfaceBase,
+        },
       }}
     >
-      <Stack.Screen name="CustomerTabs" component={CustomerTabNavigator} />
+      <Stack.Screen
+        name="CustomerTabs"
+        component={CustomerTabNavigator}
+        options={{
+          animation: "none",
+        }}
+      />
       <Stack.Screen name="Bookings" component={BookingsScreen} />
       <Stack.Screen name="TempleDetail" component={TempleDetailScreen} />
       <Stack.Screen name="Panchang" component={PanchangScreen} />
@@ -127,6 +142,7 @@ export const CustomerNavigator: React.FC = () => {
       <Stack.Screen name="KundliDetail" component={KundliDetailScreen} />
       <Stack.Screen name="FreeKundliWizard" component={FreeKundliWizardScreen} />
       <Stack.Screen name="FreeKundliResult" component={FreeKundliResultScreen} />
+      <Stack.Screen name="DailyHoroscope" component={DailyHoroscopeScreen} />
       <Stack.Screen name="Astrology" component={AstrologyScreen} />
       <Stack.Screen name="AstrologyPlanDetail" component={AstrologyPlanDetailScreen} />
       <Stack.Screen name="AstrologyPayment" component={AstrologyPaymentScreen} />
@@ -139,6 +155,8 @@ export const CustomerNavigator: React.FC = () => {
       <Stack.Screen name="CustomerLiveSession" component={CustomerLiveSessionScreen} />
       <Stack.Screen name="SavedAddresses" component={SavedAddressesScreen} />
       <Stack.Screen name="KundliProfiles" component={KundliProfilesScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
+      <Stack.Screen name="NotificationSettings" component={NotificationPreferencesScreen} />
     </Stack.Navigator>
   );
 };

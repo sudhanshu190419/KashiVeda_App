@@ -1,7 +1,7 @@
 // src/features/auth/screens/ProfileScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Alert, Pressable, StyleSheet, View } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   ScreenWrapper,
   AppBar,
@@ -12,6 +12,7 @@ import {
   VBadge,
   Ionicons,
 } from "../../../shared/components/index.ts";
+import { BecomeAPanditBanner } from "./BecomeAPanditBanner.tsx";
 import { useTheme } from "../../../shared/theme/index.ts";
 import { useLanguage } from "../../../shared/i18n/index.ts";
 import { useAuth } from "../AuthContext.tsx";
@@ -21,26 +22,44 @@ import { useBookingHistory } from "../../booking/hooks/useBookingHistory.ts";
 
 export const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<any>();
-  const { profile, roles, user, signOut, setActiveMode, deleteAccount } = useAuth();
+  const { profile, roles, user, panditProfile, refreshProfile, signOut, setActiveMode, deleteAccount } = useAuth();
   const { colors, spacing, radii, isDark, setMode } = useTheme();
   const { language, setLanguage, pick } = useLanguage();
+  const isPandit = roles.includes("pandit");
   const [application, setApplication] = useState<PanditApplication | null>(null);
+  const [hasInitialLoaded, setHasInitialLoaded] = useState<boolean>(isPandit);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
-    if (user?.id && !roles.includes("pandit")) {
-      panditApplicationService
-        .fetchMyApplication(user.id)
-        .then((app) => {
-          if (isMounted) setApplication(app);
-        })
-        .catch(() => {});
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [user?.id, roles]);
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+      const syncProfileData = async () => {
+        try {
+          if (refreshProfile) {
+            await refreshProfile();
+          }
+          if (user?.id) {
+            const app = await panditApplicationService.fetchMyApplication(user.id);
+            if (isMounted) {
+              setApplication(app);
+              setHasInitialLoaded(true);
+            }
+          } else {
+            if (isMounted) setHasInitialLoaded(true);
+          }
+        } catch (err) {
+          console.warn("Could not refresh profile state on focus:", err);
+          if (isMounted) setHasInitialLoaded(true);
+        }
+      };
+
+      void syncProfileData();
+
+      return () => {
+        isMounted = false;
+      };
+    }, [user?.id, refreshProfile])
+  );
 
   const handleDeleteAccount = () => {
     Alert.alert(
@@ -75,10 +94,10 @@ export const ProfileScreen: React.FC = () => {
                       Alert.alert(
                         pick("हटाना अवरुद्ध", "Deletion Blocked"),
                         err?.message ||
-                          pick(
-                            "खाता हटाया नहीं जा सका। यदि आपकी कोई सक्रिय अनुष्ठान बुकिंग है, तो कृपया उनके पूर्ण होने तक प्रतीक्षा करें या उन्हें पहले रद्द करें।",
-                            "Could not delete account. If you have active ritual bookings, please wait until they complete or cancel them first."
-                          )
+                        pick(
+                          "खाता हटाया नहीं जा सका। यदि आपकी कोई सक्रिय अनुष्ठान बुकिंग है, तो कृपया उनके पूर्ण होने तक प्रतीक्षा करें या उन्हें पहले रद्द करें।",
+                          "Could not delete account. If you have active ritual bookings, please wait until they complete or cancel them first."
+                        )
                       );
                     }
                   },
@@ -91,7 +110,6 @@ export const ProfileScreen: React.FC = () => {
     );
   };
 
-  const isPandit = roles.includes("pandit");
   const devoteeName = profile?.display_name || (user?.email ? user.email.split("@")[0] : pick("भक्त", "Devotee"));
   const contactText = user?.email || user?.phone || pick("कोई संपर्क विवरण नहीं", "No contact info");
 
@@ -107,6 +125,15 @@ export const ProfileScreen: React.FC = () => {
       />
 
       <View style={[styles.container, { paddingHorizontal: spacing.lg, paddingTop: spacing.md }]}>
+        {/* Dynamic Apply as Pandit / Pandit Sanctum Banner */}
+        <BecomeAPanditBanner
+          isPandit={isPandit}
+          application={application}
+          panditProfile={panditProfile}
+          onSwitchMode={() => setActiveMode("pandit")}
+          isLoading={!hasInitialLoaded && !isPandit}
+        />
+
         {/* Devotee Identity Card */}
         <VCard elevation={1} style={styles.userCard}>
           <View style={styles.identityRow}>
@@ -356,107 +383,32 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </VCard>
 
-        {/* Pandit Sanctum Mode Switcher or Onboarding Entry Point */}
-        {isPandit ? (
-          <VCard
-            elevation={1}
-            style={[
-              styles.panditCard,
-              { borderColor: colors.brandPrimary, borderWidth: 1 },
-            ]}
+        {/* Phase 3: scheduled reminder preferences (shared by customer and Pandit mode) */}
+        <VCard elevation={1} style={styles.activityCard}>
+          <Pressable
+            onPress={() => navigation.navigate("NotificationSettings")}
+            style={({ pressed }) => [styles.activityItemRow, pressed && { opacity: 0.8 }]}
+            accessibilityRole="button"
+            accessibilityLabel={pick("सूचना प्राथमिकताएं", "Notification Preferences")}
+            testID="profile-notification-settings-card"
           >
-            <View style={styles.cardHeaderRow}>
-              <VText variant="titleMedium" color={colors.brandPrimary}>
-                {pick("पंडित गर्भगृह सक्रिय", "Pandit Sanctum Active")}
-              </VText>
-              <VBadge
-                variant="verified"
-                color="success"
-                label={pick("सत्यापित ✓", "Verified ✓")}
-              />
+            <View style={[styles.activityIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+              <Ionicons name="notifications-outline" size={22} color={colors.brandPrimary} />
             </View>
-            <VText variant="caption" color={colors.textMuted} style={styles.cardDesc}>
-              {pick(
-                "आप प्रमाणित काशी वेदा पंडित जी हैं। अनुष्ठान बुकिंग, समय-सारणी और कुंडली प्रबंधन के लिए पंडित मोड में स्विच करें।",
-                "You are authorized as a certified Kashi Veda Pandit Ji. Switch to Pandit Mode to manage ritual bookings, schedules, and Kundli requests."
-              )}
-            </VText>
-            <VButton
-              title="Switch to Pandit Mode >"
-              label={pick("पंडित मोड पर जाएं >", "Switch to Pandit Mode >")}
-              variant="primary"
-              size="md"
-              onPress={() => setActiveMode("pandit")}
-              fullWidth
-              style={styles.modeActionBtn}
-            />
-          </VCard>
-        ) : application ? (
-          <VCard elevation={1} style={styles.panditCard}>
-            <View style={styles.cardHeaderRow}>
+            <View style={styles.activityTextCol}>
               <VText variant="titleMedium">
-                {pick("पंडित आवेदन", "Pandit Application")}
+                {pick("सूचना प्राथमिकताएं", "Notification Preferences")}
               </VText>
-              <VBadge
-                variant="status"
-                color={
-                  application.status === "approved"
-                    ? "success"
-                    : application.status === "rejected"
-                    ? "alert"
-                    : "brand"
-                }
-                label={application.status.toUpperCase()}
-              />
+              <VText variant="caption" color={colors.textMuted}>
+                {pick(
+                  "पूजा, ऑनलाइन सत्र और ज्योतिष सदस्यता के रिमाइंडर नियंत्रित करें।",
+                  "Control your Puja, online session and astrology subscription reminders."
+                )}
+              </VText>
             </View>
-            <VText variant="caption" color={colors.textMuted} style={styles.cardDesc}>
-              {application.status === "submitted" || application.status === "under_review"
-                ? pick(
-                    "आपका आवेदन वर्तमान में हमारी प्रशासनिक सत्यापन टीम द्वारा जांचा जा रहा है।",
-                    "Your application is currently being evaluated by our administrative verification team."
-                  )
-                : application.status === "rejected"
-                ? pick(
-                    "समीक्षक की प्रतिक्रिया पर आपका ध्यान अपेक्षित है।",
-                    "Action required: Reviewer feedback needs your attention."
-                  )
-                : pick(
-                    "आपका एक अधूरा आवेदन ड्राफ़्ट सुरक्षित है।",
-                    "You have an unfinished application draft."
-                  )}
-            </VText>
-            <VButton
-              title="View Application Telemetry"
-              label={pick("आवेदन स्थिति देखें", "View Application Telemetry")}
-              variant="outline"
-              size="md"
-              onPress={() => navigation.navigate("PanditApplicationStatus")}
-              fullWidth
-              style={styles.modeActionBtn}
-            />
-          </VCard>
-        ) : (
-          <VCard elevation={1} style={styles.panditCard}>
-            <VText variant="titleMedium">
-              {pick("पंडित बनें", "Become a Pandit")}
-            </VText>
-            <VText variant="caption" color={colors.textMuted} style={styles.cardDesc}>
-              {pick(
-                "क्या आप एक अधिकृत पुरोहित या वैदिक विद्वान हैं? काशी वेदा से जुड़ें और भारत भर के भक्तों की सेवा करें।",
-                "Are you a consecrated priest, Purohit, or Vedic scholar? Apply to join Kashi Veda and serve devotees across India with traditional rituals."
-              )}
-            </VText>
-            <VButton
-              title="Start Pandit Application >"
-              label={pick("पंडित आवेदन प्रारंभ करें >", "Start Pandit Application >")}
-              variant="primary"
-              size="md"
-              onPress={() => navigation.navigate("PanditApplicationWizard")}
-              fullWidth
-              style={styles.modeActionBtn}
-            />
-          </VCard>
-        )}
+            <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+          </Pressable>
+        </VCard>
 
         {/* Navigation Shortcut Cards */}
         <VCard
@@ -670,23 +622,6 @@ const styles = StyleSheet.create({
   prefDivider: {
     height: 1,
     marginVertical: 14,
-  },
-  panditCard: {
-    padding: 18,
-    marginBottom: 16,
-  },
-  cardHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  cardDesc: {
-    lineHeight: 18,
-    marginBottom: 14,
-  },
-  modeActionBtn: {
-    marginTop: 4,
   },
   menuCard: {
     padding: 16,

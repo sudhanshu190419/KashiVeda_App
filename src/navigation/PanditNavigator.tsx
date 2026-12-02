@@ -16,6 +16,7 @@ import {
   PanditPayoutSetupScreen,
   PanditTemplesScreen,
 } from "../features/pandit/index.ts";
+import { NotificationsScreen, NotificationPreferencesScreen } from "../features/notifications/index.ts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../shared/theme/index.ts";
 import { Ionicons } from "../shared/components/icons/index.ts";
@@ -104,13 +105,25 @@ const PanditTabNavigator: React.FC = () => {
 };
 
 export const PanditNavigator: React.FC = () => {
+  const { colors } = useTheme();
+
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
+        animation: "slide_from_right",
+        contentStyle: {
+          backgroundColor: colors.surfaceBase,
+        },
       }}
     >
-      <Stack.Screen name="PanditTabs" component={PanditTabNavigator} />
+      <Stack.Screen
+        name="PanditTabs"
+        component={PanditTabNavigator}
+        options={{
+          animation: "none",
+        }}
+      />
       <Stack.Screen name="PanditBookingDetail" component={PanditBookingDetailsScreen} />
       <Stack.Screen name="PanditUnavailableBlocks" component={PanditUnavailableBlocksScreen} />
       <Stack.Screen name="PanditLiveSession" component={PanditLiveSessionScreen} />
@@ -118,6 +131,8 @@ export const PanditNavigator: React.FC = () => {
       <Stack.Screen name="PanditServiceLocation" component={PanditServiceLocationScreen} />
       <Stack.Screen name="PanditPayoutSetup" component={PanditPayoutSetupScreen} />
       <Stack.Screen name="PanditTemples" component={PanditTemplesScreen} />
+      <Stack.Screen name="PanditNotifications" component={NotificationsScreen} />
+      <Stack.Screen name="PanditNotificationSettings" component={NotificationPreferencesScreen} />
     </Stack.Navigator>
   );
 };

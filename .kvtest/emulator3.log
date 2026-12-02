@@ -439,3 +439,124 @@ INFO         | Ignore IPv6 address: 3872:8ae8:f901:0:5051:8ae8:f901:0
 INFO         | Ignore IPv6 address: 6078:8ae8:f901:0:5051:8ae8:f901:0
 INFO         | Ignore IPv6 address: 6078:8ae8:f901:0:5051:8ae8:f901:0
 INFO         | Ignore IPv6 address: 6078:8ae8:f901:0:5051:8ae8:f901:0
+INFO         | Created VkInstance:000001F89B4D5DB0 for application:Elements engine:ElementsEngine.
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000338000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000437000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000338000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000437000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000338000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000437000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000338000
+D:\SwiftShader\src\Vulkan\VkPhysicalDevice.cpp:462 WARNING: UNSUPPORTED: curExtension->sType: 1000437000
+INFO         | Destroyed VkInstance:000001F89B4D5DB0 for application:Elements engine:ElementsEngine.
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | IPv4 server found: 172.20.10.1
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 1874:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: b87f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 788f:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Ignore IPv6 address: 6095:6c9b:f801:0:906e:6c9b:f801:0
+INFO         | Wait for emulator (pid 37164) 20 seconds to shutdown gracefully before kill;you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (20 seconds)
+
+WARNING      | Not saving state: RAM not mapped as shared

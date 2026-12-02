@@ -337,3 +337,40 @@ jest.mock('react-native-video', () => {
     setAudioSessionManagementDisabled: jest.fn(),
   };
 });
+
+// Mock @react-native-firebase/app & @react-native-firebase/messaging
+const mockMessagingInstance = {
+  isDeviceRegisteredForRemoteMessages: true,
+  registerDeviceForRemoteMessages: jest.fn(() => Promise.resolve()),
+  requestPermission: jest.fn(() => Promise.resolve(1)),
+  hasPermission: jest.fn(() => Promise.resolve(1)),
+  getToken: jest.fn(() => Promise.resolve('mock-fcm-token-12345')),
+  deleteToken: jest.fn(() => Promise.resolve()),
+  onTokenRefresh: jest.fn((cb) => () => {}),
+  onMessage: jest.fn((cb) => () => {}),
+  setBackgroundMessageHandler: jest.fn((cb) => {}),
+  onNotificationOpenedApp: jest.fn((cb) => () => {}),
+  getInitialNotification: jest.fn(() => Promise.resolve(null)),
+};
+
+jest.mock('@react-native-firebase/app', () => ({
+  __esModule: true,
+  default: {
+    initializeApp: jest.fn(),
+    app: jest.fn(),
+  },
+}));
+
+jest.mock('@react-native-firebase/messaging', () => {
+  const messagingFn = () => mockMessagingInstance;
+  messagingFn.AuthorizationStatus = {
+    NOT_DETERMINED: -1,
+    DENIED: 0,
+    AUTHORIZED: 1,
+    PROVISIONAL: 2,
+  };
+  return {
+    __esModule: true,
+    default: messagingFn,
+  };
+});

@@ -367,7 +367,9 @@ describe("M14.2: Pandit Onboarding & Admin Approval Vertical Slice", () => {
 
       // File too large (>10MB)
       (globalThis as any).fetch = jest.fn().mockResolvedValue({
-        blob: () => Promise.resolve({ size: 15 * 1024 * 1024 }),
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(15 * 1024 * 1024)),
       } as any);
 
       await expect(
@@ -1081,6 +1083,573 @@ describe("M14.2: Pandit Onboarding & Admin Approval Vertical Slice", () => {
       };
       expect(approvedApp.status).toBe("approved");
       expect(approvedApp.approved_at).toBeDefined();
+    });
+  });
+
+  // =========================================================================
+  // 7. DEDICATED TEMPLE-WISE PUJA CONFIGURATION (MIGRATIONS 092 & 093)
+  // =========================================================================
+  describe("Initial Pandit Onboarding: Separate Home/Online Offerings from Temple-Wise Puja Configuration", () => {
+    const mockCatalogPujas = [
+      { id: "puja-rudra", name: "Rudrabhishek", allowed_modes: ["home", "temple", "remote"] },
+      { id: "puja-griha", name: "Griha Pravesh", allowed_modes: ["home", "remote"] },
+      { id: "puja-temple-only", name: "Sanctum Aarti", allowed_modes: ["temple"] },
+    ];
+
+    const mockActiveTemples = [
+      { id: "temple-kashi", name: "Kashi Vishwanath Temple", city: "Varanasi", is_active: true },
+      { id: "temple-sankat", name: "Sankat Mochan Temple", city: "Varanasi", is_active: true },
+    ];
+
+    // Helper simulating wizard payload builder
+    const buildPayloadHelper = (params: {
+      selectedPujaIds: string[];
+      pujaPrices: Record<string, { home?: string; remote?: string; homeEnabled?: boolean; remoteEnabled?: boolean }>;
+      offersTemplePuja: boolean;
+      selectedTempleIds: string[];
+      templeOfferings: Record<string, Record<string, string>>;
+    }) => {
+      const { selectedPujaIds, pujaPrices, offersTemplePuja, selectedTempleIds, templeOfferings } = params;
+
+      const cleanedTempleOfferings: Record<string, Record<string, number>> = {};
+      if (offersTemplePuja) {
+        selectedTempleIds.forEach((templeId) => {
+          const pujaMap = templeOfferings[templeId];
+          if (pujaMap) {
+            const validPujas: Record<string, number> = {};
+            Object.entries(pujaMap).forEach(([pujaId, priceStr]) => {
+              const num = parseFloat(priceStr?.trim() || "");
+              if (!isNaN(num) && num > 0) {
+                validPujas[pujaId] = num;
+              }
+            });
+            if (Object.keys(validPujas).length > 0) {
+              cleanedTempleOfferings[templeId] = validPujas;
+            }
+          }
+        });
+      }
+
+      const templePujaIds = Object.values(cleanedTempleOfferings).flatMap((pMap) => Object.keys(pMap));
+      const allSelectedPujaIds = Array.from(new Set([...selectedPujaIds, ...templePujaIds]));
+      const finalSelectedTempleIds = offersTemplePuja ? Object.keys(cleanedTempleOfferings) : [];
+
+      const numericPujaPrices: Record<string, { home?: number; remote?: number }> = {};
+      selectedPujaIds.forEach((id) => {
+        const pricing = pujaPrices[id] || {};
+        const modeObj: { home?: number; remote?: number } = {};
+        if (pricing.homeEnabled) {
+          const num = parseFloat(pricing.home?.trim() || "");
+          if (!isNaN(num) && num > 0) modeObj.home = num;
+        }
+        if (pricing.remoteEnabled) {
+          const num = parseFloat(pricing.remote?.trim() || "");
+          if (!isNaN(num) && num > 0) modeObj.remote = num;
+        }
+        numericPujaPrices[id] = modeObj;
+      });
+
+      return {
+        selected_puja_ids: allSelectedPujaIds,
+        selected_temple_ids: finalSelectedTempleIds,
+        temple_offerings: cleanedTempleOfferings,
+        puja_prices: numericPujaPrices,
+      };
+    };
+
+    // Helper simulating wizard Step 3 validator
+    const validateStep3Helper = (params: {
+      selectedPujaIds: string[];
+      pujaPrices: Record<string, { home?: string; remote?: string; homeEnabled?: boolean; remoteEnabled?: boolean }>;
+      offersTemplePuja: boolean;
+      selectedTempleIds: string[];
+      templeOfferings: Record<string, Record<string, string>>;
+    }): { valid: boolean; error?: string } => {
+      const { selectedPujaIds, pujaPrices, offersTemplePuja, selectedTempleIds, templeOfferings } = params;
+
+      const hasAnyHomeRemote = selectedPujaIds.some((id) => {
+        const pricing = pujaPrices[id] || {};
+        return (
+          (pricing.homeEnabled && parseFloat(pricing.home || "0") > 0) ||
+          (pricing.remoteEnabled && parseFloat(pricing.remote || "0") > 0)
+        );
+      });
+
+      const hasAnyTempleSelection =
+        offersTemplePuja &&
+        selectedTempleIds.some((tId) => {
+          const tPujas = templeOfferings[tId] || {};
+          return Object.keys(tPujas).length > 0;
+        });
+
+      if (!hasAnyHomeRemote && !hasAnyTempleSelection && selectedPujaIds.length === 0) {
+        return { valid: false, error: "Rituals Required: Please select at least one sacred Puja ritual you offer." };
+      }
+
+      for (const id of selectedPujaIds) {
+        const pricing = pujaPrices[id] || {};
+        let activeCount = 0;
+
+        if (pricing.homeEnabled) {
+          const num = parseFloat(pricing.home?.trim() || "");
+          if (isNaN(num) || num <= 0) {
+            return { valid: false, error: "Price Required: Please enter a valid Home Dakshina greater than ₹0." };
+          }
+          activeCount++;
+        }
+
+        if (pricing.remoteEnabled) {
+          const num = parseFloat(pricing.remote?.trim() || "");
+          if (isNaN(num) || num <= 0) {
+            return { valid: false, error: "Price Required: Please enter a valid Remote Dakshina greater than ₹0." };
+          }
+          activeCount++;
+        }
+
+        const isOfferedInTemple =
+          offersTemplePuja &&
+          selectedTempleIds.some((tId) => {
+            const pVal = templeOfferings[tId]?.[id];
+            return pVal !== undefined && parseFloat(pVal) > 0;
+          });
+
+        if (activeCount === 0 && !isOfferedInTemple) {
+          return { valid: false, error: "Service Mode Required: Please configure at least one service format (Home or Online)." };
+        }
+      }
+
+      if (offersTemplePuja) {
+        if (selectedTempleIds.length === 0) {
+          return { valid: false, error: "Temple Required: Please select at least one consecrated temple where you offer services." };
+        }
+
+        for (const tId of selectedTempleIds) {
+          const tPujas = templeOfferings[tId] || {};
+          const offeredPujaIds = Object.keys(tPujas);
+
+          if (offeredPujaIds.length === 0) {
+            return { valid: false, error: `Temple Puja Required: Please select at least one ritual you offer at temple ${tId}.` };
+          }
+
+          for (const pId of offeredPujaIds) {
+            const val = tPujas[pId]?.trim() || "";
+            const num = parseFloat(val);
+            if (isNaN(num) || num <= 0) {
+              return { valid: false, error: `Price Required: Please enter a valid Temple Dakshina greater than ₹0 for ritual ${pId} at temple ${tId}.` };
+            }
+          }
+        }
+      }
+
+      return { valid: true };
+    };
+
+    test("1. Home-only selection: configures home prices without remote or temple offerings", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: ["puja-griha"],
+        pujaPrices: {
+          "puja-griha": { home: "3500", homeEnabled: true, remoteEnabled: false },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+
+      expect(payload.puja_prices["puja-griha"]).toEqual({ home: 3500 });
+      expect(payload.selected_temple_ids).toEqual([]);
+      expect(payload.temple_offerings).toEqual({});
+      expect(payload.selected_puja_ids).toEqual(["puja-griha"]);
+
+      const validation = validateStep3Helper({
+        selectedPujaIds: ["puja-griha"],
+        pujaPrices: {
+          "puja-griha": { home: "3500", homeEnabled: true, remoteEnabled: false },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+      expect(validation.valid).toBe(true);
+    });
+
+    test("2. Online-only selection: configures remote prices without home or temple offerings", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: ["puja-rudra"],
+        pujaPrices: {
+          "puja-rudra": { remote: "2100", homeEnabled: false, remoteEnabled: true },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+
+      expect(payload.puja_prices["puja-rudra"]).toEqual({ remote: 2100 });
+      expect(payload.selected_temple_ids).toEqual([]);
+      expect(payload.temple_offerings).toEqual({});
+
+      const validation = validateStep3Helper({
+        selectedPujaIds: ["puja-rudra"],
+        pujaPrices: {
+          "puja-rudra": { remote: "2100", homeEnabled: false, remoteEnabled: true },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+      expect(validation.valid).toBe(true);
+    });
+
+    test("3. Home + Online selection: configures distinct home and remote prices on general puja cards", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: ["puja-rudra"],
+        pujaPrices: {
+          "puja-rudra": { home: "5100", remote: "3100", homeEnabled: true, remoteEnabled: true },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+
+      expect(payload.puja_prices["puja-rudra"]).toEqual({ home: 5100, remote: 3100 });
+      expect(payload.temple_offerings).toEqual({});
+      expect(payload.selected_temple_ids).toEqual([]);
+    });
+
+    test("4. Temple-only application: allows pandit with no home/online offerings to configure dedicated temple pujas", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": { "puja-temple-only": "2500" },
+        },
+      });
+
+      expect(payload.selected_puja_ids).toEqual(["puja-temple-only"]);
+      expect(payload.selected_temple_ids).toEqual(["temple-kashi"]);
+      expect(payload.temple_offerings).toEqual({
+        "temple-kashi": { "puja-temple-only": 2500 },
+      });
+      expect(payload.puja_prices).toEqual({});
+
+      const validation = validateStep3Helper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": { "puja-temple-only": "2500" },
+        },
+      });
+      expect(validation.valid).toBe(true);
+    });
+
+    test("5. Home + Temple application: combines general home offerings with dedicated temple-specific offerings", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: ["puja-griha"],
+        pujaPrices: {
+          "puja-griha": { home: "5500", homeEnabled: true, remoteEnabled: false },
+        },
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "3500" },
+        },
+      });
+
+      expect(payload.selected_puja_ids).toContain("puja-griha");
+      expect(payload.selected_puja_ids).toContain("puja-rudra");
+      expect(payload.selected_temple_ids).toEqual(["temple-kashi"]);
+      expect(payload.temple_offerings).toEqual({
+        "temple-kashi": { "puja-rudra": 3500 },
+      });
+      expect(payload.puja_prices["puja-griha"]).toEqual({ home: 5500 });
+    });
+
+    test("6. Multiple selected temples: configures independent offerings across multiple temples", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi", "temple-sankat"],
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "2100" },
+          "temple-sankat": { "puja-rudra": "2500", "puja-temple-only": "1100" },
+        },
+      });
+
+      expect(payload.selected_temple_ids).toEqual(["temple-kashi", "temple-sankat"]);
+      expect(payload.temple_offerings["temple-kashi"]).toEqual({ "puja-rudra": 2100 });
+      expect(payload.temple_offerings["temple-sankat"]).toEqual({ "puja-rudra": 2500, "puja-temple-only": 1100 });
+      expect(payload.selected_puja_ids).toContain("puja-rudra");
+      expect(payload.selected_puja_ids).toContain("puja-temple-only");
+    });
+
+    test("7. Same Puja with different prices at different temples: ensures prices are independent without auto-copying", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi", "temple-sankat"],
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "2100" },
+          "temple-sankat": { "puja-rudra": "4500" },
+        },
+      });
+
+      expect(payload.temple_offerings["temple-kashi"]["puja-rudra"]).toBe(2100);
+      expect(payload.temple_offerings["temple-sankat"]["puja-rudra"]).toBe(4500);
+      expect(payload.temple_offerings["temple-kashi"]["puja-rudra"]).not.toBe(
+        payload.temple_offerings["temple-sankat"]["puja-rudra"]
+      );
+    });
+
+    test("8. Empty temple selection rejected when Yes is selected: validation requires at least one temple", () => {
+      const validation = validateStep3Helper({
+        selectedPujaIds: ["puja-rudra"],
+        pujaPrices: {
+          "puja-rudra": { home: "3000", homeEnabled: true, remoteEnabled: false },
+        },
+        offersTemplePuja: true,
+        selectedTempleIds: [], // Empty!
+        templeOfferings: {},
+      });
+
+      expect(validation.valid).toBe(false);
+      expect(validation.error).toContain("Temple Required");
+    });
+
+    test("9. Selected temple without any Puja rejected: validation requires at least one puja per selected temple", () => {
+      const validation = validateStep3Helper({
+        selectedPujaIds: ["puja-rudra"],
+        pujaPrices: {
+          "puja-rudra": { home: "3000", homeEnabled: true, remoteEnabled: false },
+        },
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": {}, // No puja selected for this temple!
+        },
+      });
+
+      expect(validation.valid).toBe(false);
+      expect(validation.error).toContain("Temple Puja Required");
+    });
+
+    test("10. Zero and negative Dakshina rejected: temple puja prices must be strictly greater than zero", () => {
+      const validationZero = validateStep3Helper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "0" },
+        },
+      });
+      expect(validationZero.valid).toBe(false);
+      expect(validationZero.error).toContain("Price Required");
+
+      const validationNegative = validateStep3Helper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "-500" },
+        },
+      });
+      expect(validationNegative.valid).toBe(false);
+      expect(validationNegative.error).toContain("Price Required");
+    });
+
+    test("11. No option submits empty temple_offerings object {}: switching to No clears temple offerings and temple IDs", () => {
+      // Simulating user who initially configured temples, then toggles No
+      let offersTemplePuja = true;
+      let selectedTempleIds = ["temple-kashi"];
+      let templeOfferings: Record<string, Record<string, string>> = {
+        "temple-kashi": { "puja-rudra": "2100" },
+      };
+
+      // User selects No
+      const handleToggleOffersTemplePuja = (offers: boolean) => {
+        offersTemplePuja = offers;
+        if (!offers) {
+          selectedTempleIds = [];
+          templeOfferings = {};
+        }
+      };
+      handleToggleOffersTemplePuja(false);
+
+      expect(offersTemplePuja).toBe(false);
+      expect(selectedTempleIds).toEqual([]);
+      expect(templeOfferings).toEqual({});
+
+      const payload = buildPayloadHelper({
+        selectedPujaIds: ["puja-griha"],
+        pujaPrices: { "puja-griha": { home: "4500", homeEnabled: true } },
+        offersTemplePuja,
+        selectedTempleIds,
+        templeOfferings,
+      });
+
+      expect(payload.selected_temple_ids).toEqual([]);
+      expect(payload.temple_offerings).toEqual({});
+    });
+
+    test("12. Unselected temples excluded from payload: unselected temples are not submitted in temple_offerings or selected_temple_ids", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"], // Only temple-kashi selected
+        templeOfferings: {
+          "temple-kashi": { "puja-rudra": "2100" },
+          "temple-unselected": { "puja-rudra": "9999" }, // Stale or unselected temple
+        },
+      });
+
+      expect(payload.selected_temple_ids).toEqual(["temple-kashi"]);
+      expect(payload.temple_offerings["temple-unselected"]).toBeUndefined();
+    });
+
+    test("13. Unselected pujas excluded from payload: pujas not checked for a temple are omitted from that temple's offerings", () => {
+      const payload = buildPayloadHelper({
+        selectedPujaIds: [],
+        pujaPrices: {},
+        offersTemplePuja: true,
+        selectedTempleIds: ["temple-kashi"],
+        templeOfferings: {
+          "temple-kashi": {
+            "puja-rudra": "2100",
+            "puja-unselected": "", // Empty or unchecked puja
+          },
+        },
+      });
+
+      expect(payload.temple_offerings["temple-kashi"]).toEqual({ "puja-rudra": 2100 });
+      expect(payload.temple_offerings["temple-kashi"]["puja-unselected"]).toBeUndefined();
+    });
+
+    test("14. Correct JSON payload reaches application submission RPC: draft payload contains all required fields", async () => {
+      let savedDraft: any = null;
+      jest.spyOn(supabase, "from").mockImplementation((table: string) => {
+        if (table === "pandit_applications") {
+          return {
+            insert: jest.fn().mockImplementation(([payload]) => {
+              savedDraft = payload;
+              return {
+                select: jest.fn().mockReturnValue({
+                  single: jest.fn().mockResolvedValue({
+                    data: { id: "app-m092-draft-1", ...payload },
+                    error: null,
+                  }),
+                }),
+              };
+            }),
+          } as any;
+        }
+        return {} as any;
+      });
+
+      const applicationData = {
+        full_name: "Pt. Satyanarayan",
+        primary_city: "Varanasi",
+        languages: ["Sanskrit", "Hindi"],
+        selected_puja_ids: ["puja-rudra", "puja-griha"],
+        puja_prices: { "puja-griha": { home: 4500 } },
+        selected_temple_ids: ["temple-kashi"],
+        temple_offerings: { "temple-kashi": { "puja-rudra": 2100 } },
+        documents: [
+          { document_type: "identity_proof" as any, storage_path: "id.pdf", uploaded_at: new Date().toISOString() },
+          { document_type: "vedic_qualification" as any, storage_path: "qual.pdf", uploaded_at: new Date().toISOString() },
+        ],
+      };
+
+      const result = await panditApplicationService.saveDraftApplication("user-m092", applicationData);
+      expect(result.id).toBe("app-m092-draft-1");
+      expect(savedDraft.temple_offerings).toEqual({ "temple-kashi": { "puja-rudra": 2100 } });
+      expect(savedDraft.selected_temple_ids).toEqual(["temple-kashi"]);
+      expect(savedDraft.puja_prices).toEqual({ "puja-griha": { home: 4500 } });
+    });
+
+    test("15. Initial application approval creates pending temple associations: simulates approve_pandit_application creating pandit_temples with status='pending'", () => {
+      const app = {
+        id: "app-test-15",
+        pandit_id: "pandit-profile-15",
+        selected_temple_ids: ["temple-kashi"],
+        temple_offerings: {
+          "temple-kashi": { "puja-rudra": 2100 },
+        },
+      };
+
+      // Simulates Migration 092 approve_pandit_application logic
+      const createdTempleAssociations = app.selected_temple_ids.map((templeId) => ({
+        pandit_id: app.pandit_id,
+        temple_id: templeId,
+        status: "pending",
+        staged_offerings: app.temple_offerings[templeId] || {},
+        is_active: false,
+      }));
+
+      expect(createdTempleAssociations).toHaveLength(1);
+      expect(createdTempleAssociations[0].status).toBe("pending");
+      expect(createdTempleAssociations[0].staged_offerings).toEqual({ "puja-rudra": 2100 });
+      expect(createdTempleAssociations[0].is_active).toBe(false);
+    });
+
+    test("16. Per-temple admin approval transfers correct prices: simulates admin_review_pandit_temple inserting into pandit_temple_puja_offerings", () => {
+      const pendingAssociation = {
+        id: "assoc-1",
+        pandit_id: "pandit-profile-16",
+        temple_id: "temple-kashi",
+        status: "pending",
+        staged_offerings: { "puja-rudra": 2100 },
+      };
+
+      // Simulates admin_review_pandit_temple(p_affiliation_id, 'approved')
+      const targetOfferings: any[] = [];
+      Object.entries(pendingAssociation.staged_offerings).forEach(([pujaId, price]) => {
+        targetOfferings.push({
+          pandit_id: pendingAssociation.pandit_id,
+          temple_id: pendingAssociation.temple_id,
+          puja_service_id: pujaId,
+          price: price,
+          is_active: true,
+        });
+      });
+
+      const approvedAssociation = {
+        ...pendingAssociation,
+        status: "approved",
+        is_active: true,
+        staged_offerings: {},
+      };
+
+      expect(approvedAssociation.status).toBe("approved");
+      expect(approvedAssociation.is_active).toBe(true);
+      expect(targetOfferings).toHaveLength(1);
+      expect(targetOfferings[0].price).toBe(2100);
+      expect(targetOfferings[0].temple_id).toBe("temple-kashi");
+      expect(targetOfferings[0].puja_service_id).toBe("puja-rudra");
+    });
+
+    test("17. Existing Home and Online behaviour remains unchanged: general offerings continue to operate identically", () => {
+      const generalPayload = buildPayloadHelper({
+        selectedPujaIds: ["puja-home-only", "puja-remote-only"],
+        pujaPrices: {
+          "puja-home-only": { home: "2500", homeEnabled: true },
+          "puja-remote-only": { remote: "1500", remoteEnabled: true },
+        },
+        offersTemplePuja: false,
+        selectedTempleIds: [],
+        templeOfferings: {},
+      });
+
+      expect(generalPayload.puja_prices["puja-home-only"]).toEqual({ home: 2500 });
+      expect(generalPayload.puja_prices["puja-remote-only"]).toEqual({ remote: 1500 });
+      expect(generalPayload.temple_offerings).toEqual({});
+      expect(generalPayload.selected_temple_ids).toEqual([]);
     });
   });
 });

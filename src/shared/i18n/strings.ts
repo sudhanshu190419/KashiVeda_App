@@ -53,6 +53,33 @@ export const STRINGS = {
     hi: 'बुकिंग विवरण केवल आपके खाते में सुरक्षित रहते हैं।',
     en: 'Booking details stay private to your account.',
   },
+
+  'account.becomePandit.heading': { hi: 'पंडित बनें', en: 'Become a Pandit' },
+  'account.becomePandit.description': {
+    hi: 'वैदिक ज्ञान साझा करें, पूजाएं करें और भारत भर के भक्तों से जुड़ें।',
+    en: 'Share your Vedic knowledge, perform Pujas, and connect with devotees across India.',
+  },
+  'account.becomePandit.cta': {
+    hi: 'अभी आवेदन करें →',
+    en: 'Apply Now →',
+  },
+
+  'notifications.title': { hi: 'सूचनाएं', en: 'Notifications' },
+  'notifications.empty.title': { hi: 'कोई सूचना नहीं', en: 'No notifications' },
+  'notifications.empty.description': {
+    hi: 'अभी तक कोई सूचना नहीं। जब तक कोई नई सूचना नहीं आती, यह स्थान खाली रहेगा।',
+    en: 'You have no notifications yet. This space will stay empty until something new comes in.',
+  },
+  'notifications.empty.action': { hi: 'वापस जाएं', en: 'Go back' },
+  'notifications.loading': { hi: 'सूचनाएं लोड हो रही हैं...', en: 'Loading notifications...' },
+  'notifications.error.title': { hi: 'सूचनाएं लोड नहीं हो सकीं', en: 'Could not load notifications' },
+  'notifications.error.description': {
+    hi: 'कृपया बाद में पुनः प्रयास करें। सूचनाएं अस्थायी रूप से उपलब्ध नहीं हो सकतीं।',
+    en: 'Please try again later. Notifications may be temporarily unavailable.',
+  },
+  'notifications.retry': { hi: 'पुनः प्रयास करें', en: 'Retry' },
+  'notifications.markRead': { hi: 'सूचना पढ़ी गई', en: 'Notification marked as read' },
+  'notifications.unreadBadge': { hi: 'अपठित', en: 'Unread' },
 } as const satisfies Record<string, LocalizedString>;
 
 export type StringKey = keyof typeof STRINGS;

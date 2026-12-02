@@ -12,6 +12,8 @@ export interface PanditTempleAssociation {
   rejection_reason?: string | null;
   reviewed_at?: string | null;
   created_at: string;
+  originating_application_id?: string | null;
+  staged_offerings?: Record<string, number> | null;
   temple?: {
     id: string;
     name: string;
@@ -21,6 +23,21 @@ export interface PanditTempleAssociation {
     latitude?: number | null;
     longitude?: number | null;
   } | null;
+}
+
+export interface RequestTempleAffiliationParams {
+  templeId: string;
+  stagedOfferings: Record<string, number>;
+}
+
+export interface RequestTempleAffiliationResponse {
+  success: boolean;
+  association_id: string;
+  pandit_id: string;
+  temple_id: string;
+  status: string;
+  is_resubmission: boolean;
+  staged_offerings_count: number;
 }
 
 export interface TempleAdditionRequest {

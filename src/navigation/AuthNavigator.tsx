@@ -7,15 +7,22 @@ import {
   RegisterScreen,
   ResetPasswordScreen,
 } from "../features/auth/index.ts";
+import { useTheme } from "../shared/theme/index.ts";
 import { AuthStackParamList } from "../shared/types/index.ts";
 
 const Stack = createNativeStackNavigator<AuthStackParamList>();
 
 export const AuthNavigator: React.FC = () => {
+  const { colors } = useTheme();
+
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
+        animation: "slide_from_right",
+        contentStyle: {
+          backgroundColor: colors.surfaceBase,
+        },
       }}
     >
       <Stack.Screen name="Login" component={LoginScreen} />

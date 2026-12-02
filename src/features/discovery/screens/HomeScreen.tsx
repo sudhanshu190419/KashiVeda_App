@@ -1,6 +1,7 @@
 // src/features/discovery/screens/HomeScreen.tsx
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Image,
   Platform,
   RefreshControl,
@@ -16,7 +17,6 @@ import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
   ScreenWrapper,
-  AppBar,
   VText,
   VCard,
   VEmptyState as EmptyState,
@@ -24,13 +24,19 @@ import {
 import { Ionicons, MaterialCommunityIcons, MaterialIcons } from "../../../shared/components/icons/index.ts";
 import { useAuth } from "../../auth/AuthContext.tsx";
 import { useLanguage } from "../../../shared/i18n/index.ts";
+import { useNotifications } from "../../notifications/hooks/index.ts";
+import { notificationsService } from "../../notifications/services/index.ts";
 import { CustomerStackParamList } from "../../../shared/types/navigation.ts";
 import { usePujaCategories } from "../hooks/usePujaCategories.ts";
 import { usePanditDirectory } from "../hooks/usePanditDirectory.ts";
 import { usePujaList } from "../hooks/usePujaList.ts";
 import { useBookingHistory } from "../../booking/hooks/useBookingHistory.ts";
 import { useUpcomingOnlinePuja } from "../../booking/hooks/useUpcomingOnlinePuja.ts";
+import { usePendingRatingPrompt } from "../../booking/hooks/usePendingRatingPrompt.ts";
+import { FloatingRatingCard, SubmitReviewModal } from "../../booking/components/index.ts";
+import { bookingReviewService } from "../../booking/services/bookingReviewService.ts";
 import { OnlinePujaUpcomingCard } from "../../../shared/components/spiritual/OnlinePujaUpcomingCard.tsx";
+import { DailyHoroscopeHomeCard } from "../../astrology/components/DailyHoroscopeHomeCard.tsx";
 import { PujaCard } from "../components/PujaCard.tsx";
 import { PanditCard, PanditCardSkeleton } from "../components/PanditCard.tsx";
 import { sortPanditsCanonical } from "../utils/panditSorting.ts";
@@ -48,6 +54,7 @@ const SERIF_FONT = Platform.select({
 
 const HERO_BANNER = require("../../../shared/assets/images/hero_banner.png");
 const KUNDLI_BANNER = require("../../../shared/assets/images/kundli.png");
+const LOGO_IMAGE = require("../../../shared/assets/images/logo.png");
 const HOME_PIN_ICON = require("../../../shared/assets/icons/home_pin.png");
 const VIDEOCAM_ICON = require("../../../shared/assets/icons/videocam.png");
 const TEMPLE_BUDDHIST_ICON = require("../../../shared/assets/icons/temple_buddhist.png");
@@ -220,12 +227,53 @@ export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<CustomerNavigationProp>();
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const { language, pick } = useLanguage();
+  const { language, toggleLanguage, pick, t } = useLanguage();
+  const { unreadCount } = useNotifications(profile?.id ?? null);
   const isHi = language === "hi";
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [locationModalVisible, setLocationModalVisible] = useState<boolean>(false);
+
+  // Floating Rating Prompt for Completed Pujas
+  const {
+    pendingBooking,
+    dismissPrompt: dismissRatingPrompt,
+    markReviewed: markRatingReviewed,
+  } = usePendingRatingPrompt();
+  const [reviewModalVisible, setReviewModalVisible] = useState<boolean>(false);
+  const [submittingReview, setSubmittingReview] = useState<boolean>(false);
+
+  const handleFloatingReviewSubmit = useCallback(
+    async (rating: number, comment?: string | null): Promise<boolean> => {
+      if (!pendingBooking) return false;
+      setSubmittingReview(true);
+      try {
+        const res = await bookingReviewService.submitReview(pendingBooking.id, rating, comment);
+        if (res && res.success !== false) {
+          await markRatingReviewed(pendingBooking.id);
+          setReviewModalVisible(false);
+          Alert.alert(
+            isHi ? "समीक्षा प्राप्त हुई" : "Sacred Feedback Received",
+            isHi
+              ? "पंडित जी के साथ अपने अनुष्ठान की समीक्षा करने के लिए धन्यवाद।"
+              : "Thank you for reviewing your sacred ritual with Pandit Ji."
+          );
+          return true;
+        }
+        return false;
+      } catch (err: any) {
+        Alert.alert(
+          isHi ? "समीक्षा सूचना" : "Review Notice",
+          err?.message || (isHi ? "समीक्षा सबमिट करने में विफल।" : "Failed to submit review.")
+        );
+        return false;
+      } finally {
+        setSubmittingReview(false);
+      }
+    },
+    [pendingBooking, markRatingReviewed, isHi]
+  );
 
   // Authoritative Customer Location Experience
   const {
@@ -241,6 +289,25 @@ export const HomeScreen: React.FC = () => {
     saveManualAddress,
     refreshLocation,
   } = useCustomerLocation(isHi);
+
+  // Authoritatively format current location to prevent duplicate "Current Location" prefixes
+  const displayLocation = useMemo(() => {
+    if (
+      !currentAddress &&
+      (!customerCity ||
+        !locationLabel ||
+        locationLabel === "Select Your Location" ||
+        locationLabel === "स्थान चुनें")
+    ) {
+      return isHi ? "स्थान चुनें" : "Select Your Location";
+    }
+    const raw = customerCity || locationLabel || "";
+    const clean = raw
+      .replace(/^(Current Location|वर्तमान स्थान)(:\s*|,\s*)?/i, "")
+      .trim();
+    const target = clean || customerCity || locationLabel;
+    return isHi ? `वर्तमान स्थान: ${target}` : `Current Location: ${target}`;
+  }, [currentAddress, customerCity, locationLabel, isHi]);
 
   const handleSearchSubmit = () => {
     navigation.navigate("CustomerTabs" as any, {
@@ -294,9 +361,9 @@ export const HomeScreen: React.FC = () => {
     enabled: !locationLoading,
   });
 
-  // Exactly the first four Pandits from canonical distance-first ordering, synchronized with Pandit Directory
+  // Exactly the first three Pandits from canonical distance-first ordering, synchronized with Pandit Directory
   const displayedPandits = useMemo(() => {
-    return sortPanditsCanonical(pandits, customerCoords).slice(0, 4);
+    return sortPanditsCanonical(pandits, customerCoords).slice(0, 3);
   }, [pandits, customerCoords]);
 
   const {
@@ -407,30 +474,64 @@ export const HomeScreen: React.FC = () => {
             accessibilityIgnoresInvertColors
           />
           <View style={[styles.heroDarkOverlay, { paddingTop: insets.top }]}>
-            {/* EXACT TOP SECTION: Transparent AppBar */}
-            <AppBar
-              title="Kashi Veda"
-              titleHi="काशी वेद"
-              showBrandGlyph={true}
-              locationBadge={locationLabel}
-              onLocationPress={() => setLocationModalVisible(true)}
-              includeSafeArea={false}
-              variant="transparent"
-              style={styles.transparentAppBar}
-            />
+            {/* EXACT TOP SECTION: KashiVeda Logo Pill + Bell & Bilingual Action Buttons */}
+            <View style={styles.topHeaderRow}>
+              {/* Left: KashiVeda Logo Pill */}
+              <View style={styles.logoPill}>
+                <Image
+                  source={LOGO_IMAGE}
+                  style={styles.logoImage}
+                  resizeMode="contain"
+                  accessibilityLabel="KashiVeda"
+                />
+              </View>
+
+              {/* Right: Actions (Notification Bell + Bilingual Language Toggle) */}
+              <View style={styles.headerRightActions}>
+                {/* Notification Bell Button with Unread Indicator Dot */}
+                <TouchableOpacity
+                  style={styles.headerCircleButton}
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    navigation.navigate("Notifications");
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Notifications"
+                >
+                  <Ionicons name="notifications-outline" size={21} color="#2A1810" />
+                  {unreadCount > 0 ? (
+                    <View style={[styles.notificationBadgeDot, { opacity: Math.min(1, unreadCount / 5) }]} />
+                  ) : null}
+                </TouchableOpacity>
+
+                {/* Bilingual Language Switcher Button ("हि" / "EN") */}
+                <TouchableOpacity
+                  style={[styles.headerCircleButton, styles.headerLangButton]}
+                  activeOpacity={0.8}
+                  onPress={toggleLanguage}
+                  accessibilityRole="button"
+                  accessibilityLabel={t ? t("common.languageToggle") : "Switch Language"}
+                >
+                  <Text style={styles.headerLangText}>
+                    {language === "hi" ? "EN" : "हि"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
 
             {/* HERO BODY CONTENT */}
             <View style={styles.heroContentContainer}>
-              {/* Top Meta: Devotee Greeting Badge + Location Selector Pill */}
-              <View style={styles.topMetaRow}>
-                <View style={styles.devoteeTagRow}>
-                  <Ionicons name="sparkles" size={13} color="#F59E0B" style={{ marginRight: 5 }} />
-                  <VText variant="caption" weight="600" style={styles.devoteeTagText}>
+              {/* Top Meta: Devotee Greeting + Current Location Pill */}
+              <View style={styles.heroGreetingBlock}>
+                {/* Namaste Line */}
+                <View style={styles.namasteRow}>
+                  <Text style={styles.namasteEmoji}>🙏</Text>
+                  <Text style={styles.namasteText}>
                     {isHi ? `नमस्ते, ${displayName}` : `Namaste, ${displayName}`}
-                  </VText>
+                  </Text>
                 </View>
 
-                {/* Location Selector Pill: 📍 Rohini, Delhi ▼ */}
+                {/* Location Selector Pill: 📍 Current Location: Ghaziabad ⌵ */}
                 <TouchableOpacity
                   style={styles.locationSelectorPill}
                   activeOpacity={0.85}
@@ -438,11 +539,11 @@ export const HomeScreen: React.FC = () => {
                   accessibilityRole="button"
                   accessibilityLabel={isHi ? "स्थान चुनें" : "Select Your Location"}
                 >
-                  <Ionicons name="location-sharp" size={12} color="#F59E0B" style={{ marginRight: 4 }} />
-                  <VText variant="caption" weight="600" numberOfLines={1} style={styles.locationSelectorText}>
-                    {locationLabel}
-                  </VText>
-                  <Ionicons name="chevron-down" size={11} color="#F59E0B" style={{ marginLeft: 3 }} />
+                  <Ionicons name="location-sharp" size={14} color="#F59E0B" style={{ marginRight: 6 }} />
+                  <Text numberOfLines={1} style={styles.locationSelectorText}>
+                    {displayLocation}
+                  </Text>
+                  <Ionicons name="chevron-down" size={13} color="#F59E0B" style={{ marginLeft: 6 }} />
                 </TouchableOpacity>
               </View>
 
@@ -510,8 +611,7 @@ export const HomeScreen: React.FC = () => {
             </View>
 
             {/* FLOATING ACTION & SEARCH CARD */}
-            <View style={styles.heroFloatingCard}>
-              {/* Row 1: Book a Pooja / Consult a Pandit */}
+            <View style={styles.heroFloatingCard}>               {/* Row 1: Book a Pooja / Explore Pandits */}
               <View style={styles.heroActionPillsRow}>
                 <TouchableOpacity
                   activeOpacity={0.85}
@@ -541,11 +641,11 @@ export const HomeScreen: React.FC = () => {
                     })
                   }
                   accessibilityRole="button"
-                  accessibilityLabel="Consult a Pandit"
-                >
-                  <Ionicons name="chatbubble-ellipses-outline" size={16} color="#4A3728" style={{ marginRight: 6 }} />
-                  <Text style={styles.consultPanditPillText}>
-                    {isHi ? "पंडित जी से परामर्श" : "Consult a Pandit"}
+                  accessibilityLabel="Explore Pandits"
+                 >
+                   <Ionicons name="chatbubble-ellipses-outline" size={16} color="#4A3728" style={{ marginRight: 6 }} />
+                   <Text style={styles.consultPanditPillText}>
+                     {isHi ? "पंडित जी से परामर्श" : "Explore Pandits"}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -582,20 +682,6 @@ export const HomeScreen: React.FC = () => {
 
         {/* MAIN BODY SECTIONS */}
         <View style={styles.mainContent}>
-
-          {/* UPCOMING ONLINE PUJA SESSION CARD (Placed immediately below header/search & above Popular Poojas) */}
-          {upcomingOnlinePuja && onlinePujaLifecycleState !== "expired" ? (
-            <View style={styles.onlinePujaCardContainer}>
-              <OnlinePujaUpcomingCard
-                booking={upcomingOnlinePuja}
-                additionalCount={additionalOnlineCount}
-                lifecycleState={onlinePujaLifecycleState}
-                timeRemainingMs={onlinePujaTimeRemainingMs}
-                now={onlinePujaNow}
-                onRefresh={refreshUpcomingOnlinePuja}
-              />
-            </View>
-          ) : null}
 
           {/* SECTION: Popular Poojas (Horizontal pastel cards from reference) */}
           <View style={styles.popularPoojasSection}>
@@ -651,6 +737,11 @@ export const HomeScreen: React.FC = () => {
                 </TouchableOpacity>
               ))}
             </ScrollView>
+          </View>
+
+          {/* DAILY HOROSCOPE CARD (Placed below Popular Poojas) */}
+          <View style={styles.horoscopeCardContainer}>
+            <DailyHoroscopeHomeCard />
           </View>
 
           {/* COMPONENT 2: Today's Muhurat Card (Panchang) */}
@@ -755,66 +846,7 @@ export const HomeScreen: React.FC = () => {
             </TouchableOpacity>
           </ScrollView>
 
-          {/* COMPONENT 4: Cosmic Insights Card (Mesh / Aries Insight) */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => navigation.navigate("Astrology" as any)}
-            accessibilityRole="button"
-            accessibilityLabel="Cosmic Insights & Vedic Astrology"
-            style={styles.cardContainer}
-          >
-            <VCard elevation={1} style={styles.sanctumCard}>
-              <View style={styles.cosmicHeaderRow}>
-                <View style={styles.cosmicHeaderTitleRow}>
-                  <Ionicons name="star" size={18} color="#b45309" style={{ marginRight: 8 }} />
-                  <VText
-                    variant="titleMedium"
-                    weight="600"
-                    style={[styles.cardTitleSerif, { fontFamily: SERIF_FONT }]}
-                  >
-                    {isHi ? "मेष राशि दैनिक गोचर" : "Mesh (Aries) Insight"}
-                  </VText>
-                </View>
-                <View style={styles.dailyJyotishBadge}>
-                  <VText variant="caption" style={styles.dailyJyotishText}>
-                    {isHi ? "दैनिक ज्योतिष" : "Daily Jyotish"}
-                  </VText>
-                </View>
-              </View>
-
-              <VText variant="bodyMedium" style={styles.cosmicBodyText}>
-                {isHi
-                  ? "आज स्वास्थ्य एवं नए कार्यों के लिए अनुकूल ग्रह स्थिति है। दोपहर में सौम्य संवाद बनाए रखें।"
-                  : "Favorable alignment for health and new undertakings today. Maintain composure during midday interactions."}
-              </VText>
-
-              <View style={styles.stotramCallout}>
-                <VText variant="caption" style={styles.stotramCalloutText}>
-                  {isHi
-                    ? "सूर्योदय के समय पूर्व दिशा की ओर मुख करके आदित्य हृदय स्तोत्र का पाठ करें।"
-                    : "Recite Aditya Hridaya Stotram facing East during sunrise."}
-                </VText>
-              </View>
-
-              <View style={styles.cosmicFooterRow}>
-                <VText variant="caption" style={styles.luckyMetaText}>
-                  {isHi ? "रंग: केसरिया • शुभ अंक: ९" : "COLOR: SAFFRON • LUCKY: 9"}
-                </VText>
-                <VText variant="caption" style={styles.horaText}>
-                  {isHi ? "सूर्य होरा" : "Surya Hora"}
-                </VText>
-              </View>
-
-              {/* Accessibility text markers for test suite compliance */}
-              <View style={styles.srOnlyText}>
-                <VText>Cosmic Insights</VText>
-                <VText>Daily Guidance</VText>
-                <VText>
-                  Explore daily planetary transits, auspicious timings, and Vedic Jyotish guidance.
-                </VText>
-              </View>
-            </VCard>
-          </TouchableOpacity>
+          {/* COMPONENT 4: Cosmic Insights Card (Mesh / Aries Insight) removed from Home. */}
 
           {/* COMPONENT 5: Popular Pujas (Covered by the new hero-adjacent section above) */}
 
@@ -1085,6 +1117,31 @@ export const HomeScreen: React.FC = () => {
         onConfirmDetectedLocation={confirmAndSaveDetectedLocation}
         onSaveManualAddress={saveManualAddress}
       />
+
+      {/* Centered Modal-Style Floating Rating Card for Completed Pujas */}
+      {pendingBooking && !reviewModalVisible && (
+        <FloatingRatingCard
+          pujaName={pendingBooking.pujaName}
+          panditName={pendingBooking.panditName}
+          onRatePress={() => setReviewModalVisible(true)}
+          onDismiss={dismissRatingPrompt}
+        />
+      )}
+
+      {/* Submit Review Modal for Floating Rating Prompt */}
+      {pendingBooking && (
+        <SubmitReviewModal
+          visible={reviewModalVisible}
+          onClose={() => {
+            if (!submittingReview) {
+              setReviewModalVisible(false);
+            }
+          }}
+          onSubmit={handleFloatingReviewSubmit}
+          panditName={pendingBooking.panditName}
+          submitting={submittingReview}
+        />
+      )}
     </ScreenWrapper>
   );
 };
@@ -1101,8 +1158,8 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   popularPoojasSection: {
-    marginTop: 18,
-    marginBottom: 20,
+    marginTop: 10,
+    marginBottom: 16,
   },
   popularPoojasHeaderRow: {
     flexDirection: "row",
@@ -1174,55 +1231,118 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(18, 10, 6, 0.32)",
     paddingBottom: 4,
   },
-  transparentAppBar: {
-    backgroundColor: "transparent",
-    borderBottomWidth: 0,
-    elevation: 0,
-    shadowOpacity: 0,
+  topHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 6,
+  },
+  logoPill: {
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#FBF3E8",
+    paddingHorizontal: 12,
+    justifyContent: "center",
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  logoImage: {
+    width: 108,
+    height: 35,
+  },
+  headerRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  headerCircleButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#FFFDF9",
+    justifyContent: "center",
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    position: "relative",
+  },
+  notificationBadgeDot: {
+    position: "absolute",
+    top: 9,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#E53E3E",
+    borderWidth: 1,
+    borderColor: "#FFFFFF",
+  },
+  headerLangButton: {
+    backgroundColor: "#FCE7D6",
+  },
+  headerLangText: {
+    fontSize: 18,
+    fontWeight: "700",
+    fontFamily: SERIF_FONT,
+    color: "#2A1810",
+    lineHeight: 22,
   },
   heroContentContainer: {
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 16,
   },
-  topMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-    flexWrap: "wrap",
+  heroGreetingBlock: {
+    marginBottom: 16,
     gap: 8,
   },
-  devoteeTagRow: {
+  namasteRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.42)",
-    alignSelf: "flex-start",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.45)",
+  },
+  namasteEmoji: {
+    fontSize: 16,
+    marginRight: 6,
+  },
+  namasteText: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    textShadowColor: "rgba(0, 0, 0, 0.7)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+    letterSpacing: -0.1,
   },
   locationSelectorPill: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
+    alignSelf: "flex-start",
+    backgroundColor: "rgba(32, 18, 11, 0.62)",
+    paddingHorizontal: 12,
+    paddingVertical: 5.5,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.55)",
-    maxWidth: "52%",
+    borderColor: "rgba(245, 158, 11, 0.35)",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 2,
+    elevation: 1,
   },
   locationSelectorText: {
-    color: "#FDE68A",
-    fontSize: 11,
+    color: "#FFFFFF",
+    fontSize: 13,
     fontWeight: "600",
-  },
-  devoteeTagText: {
-    color: "#FDE68A",
-    fontSize: 12,
+    letterSpacing: -0.1,
   },
   heroHeadline: {
     fontSize: 27,
@@ -1367,6 +1487,9 @@ const styles = StyleSheet.create({
   greetingText: {
     fontSize: 22,
     color: "#1e1b18",
+  },
+  horoscopeCardContainer: {
+    marginBottom: 16,
   },
   onlinePujaCardContainer: {
     marginBottom: 8,

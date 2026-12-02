@@ -1,5 +1,5 @@
 // src/features/pandit/screens/PanditApplicationWizardScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -32,8 +32,10 @@ import { panditApplicationService } from "../services/panditApplicationService.t
 import { panditTempleService } from "../services/panditTempleService.ts";
 import {
   AvailablePujaService,
+  PanditApplication,
   PanditApplicationDocument,
   PanditApplicationDocumentType,
+  PanditApplicationStatus,
   PanditProfileVideo,
   ServiceModePrices,
 } from "../types/application.ts";
@@ -167,6 +169,8 @@ export const PanditApplicationWizardScreen: React.FC = () => {
   const [selectedPujaIds, setSelectedPujaIds] = useState<string[]>([]);
   const [activeTemples, setActiveTemples] = useState<Temple[]>([]);
   const [selectedTempleIds, setSelectedTempleIds] = useState<string[]>([]);
+  const [offersTemplePuja, setOffersTemplePuja] = useState<boolean>(false);
+  const [templeOfferings, setTempleOfferings] = useState<Record<string, Record<string, string>>>({});
   const [pujaPrices, setPujaPrices] = useState<Record<string, ModePriceInput>>({});
   const [kundliEnabled, setKundliEnabled] = useState<boolean>(false);
   const [kundliPrice, setKundliPrice] = useState<string>("");
@@ -174,6 +178,15 @@ export const PanditApplicationWizardScreen: React.FC = () => {
 
   // Step 4: Documents
   const [documents, setDocuments] = useState<PanditApplicationDocument[]>([]);
+  const documentsRef = useRef<PanditApplicationDocument[]>([]);
+  const isPersistingDocRef = useRef<boolean>(false);
+  const [uploadingDocType, setUploadingDocType] = useState<PanditApplicationDocumentType | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
+  const [applicationStatus, setApplicationStatus] = useState<PanditApplicationStatus | null>(null);
+
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
 
   // Step 5: Review
   const [isAffirmed, setIsAffirmed] = useState<boolean>(false);
@@ -203,6 +216,7 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         const app = await panditApplicationService.fetchMyApplication(user.id);
         if (isMounted && app) {
           setExistingAppId(app.id);
+          setApplicationStatus(app.status);
           setFullName(app.full_name || profile?.display_name || "");
           setDob(app.date_of_birth || "");
           setPhone(app.phone || profile?.phone || "");
@@ -259,19 +273,15 @@ export const PanditApplicationWizardScreen: React.FC = () => {
                 const sp = val as ServiceModePrices;
                 initialPrices[id] = {
                   home: sp.home != null ? String(sp.home) : "",
-                  temple: sp.temple != null ? String(sp.temple) : "",
                   remote: sp.remote != null ? String(sp.remote) : "",
                   homeEnabled: sp.home != null,
-                  templeEnabled: sp.temple != null,
                   remoteEnabled: sp.remote != null,
                 };
               } else if (typeof val === "number" || typeof val === "string") {
                 initialPrices[id] = {
                   home: String(val),
-                  temple: String(val),
                   remote: String(val),
                   homeEnabled: true,
-                  templeEnabled: true,
                   remoteEnabled: true,
                 };
               }
@@ -290,10 +300,26 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           if (app.documents && app.documents.length > 0) {
             setDocuments(app.documents);
           }
-          if (app.selected_temple_ids && app.selected_temple_ids.length > 0) {
+          if (app.temple_offerings && Object.keys(app.temple_offerings).length > 0) {
+            setOffersTemplePuja(true);
+            const staged: Record<string, Record<string, string>> = {};
+            Object.entries(app.temple_offerings).forEach(([tId, pMap]) => {
+              staged[tId] = {};
+              if (typeof pMap === "object" && pMap !== null) {
+                Object.entries(pMap).forEach(([pId, price]) => {
+                  staged[tId][pId] = String(price);
+                });
+              }
+            });
+            setTempleOfferings(staged);
+            setSelectedTempleIds(app.selected_temple_ids && app.selected_temple_ids.length > 0 ? app.selected_temple_ids : Object.keys(staged));
+          } else if (app.selected_temple_ids && app.selected_temple_ids.length > 0) {
+            setOffersTemplePuja(true);
             setSelectedTempleIds(app.selected_temple_ids);
           }
         } else if (isMounted) {
+          // If no previous application exists, the applicant is initiating a new draft
+          setApplicationStatus("draft");
           setFullName(profile?.display_name || "");
           setPhone(profile?.phone || "");
           setEmail(profile?.email || user.email || "");
@@ -324,12 +350,55 @@ export const PanditApplicationWizardScreen: React.FC = () => {
     }
   };
 
+  const handleToggleOffersTemplePuja = (offers: boolean) => {
+    setOffersTemplePuja(offers);
+    if (!offers) {
+      setSelectedTempleIds([]);
+      setTempleOfferings({});
+    }
+  };
+
   const toggleTemple = (templeId: string) => {
     if (selectedTempleIds.includes(templeId)) {
       setSelectedTempleIds(selectedTempleIds.filter((id) => id !== templeId));
+      setTempleOfferings((prev) => {
+        const next = { ...prev };
+        delete next[templeId];
+        return next;
+      });
     } else {
       setSelectedTempleIds([...selectedTempleIds, templeId]);
+      setTempleOfferings((prev) => ({
+        ...prev,
+        [templeId]: prev[templeId] || {},
+      }));
     }
+  };
+
+  const toggleTemplePuja = (templeId: string, pujaId: string) => {
+    setTempleOfferings((prev) => {
+      const currentMap = { ...(prev[templeId] || {}) };
+      if (currentMap[pujaId] !== undefined) {
+        delete currentMap[pujaId];
+      } else {
+        currentMap[pujaId] = "";
+      }
+      return {
+        ...prev,
+        [templeId]: currentMap,
+      };
+    });
+  };
+
+  const handleTemplePujaPriceChange = (templeId: string, pujaId: string, val: string) => {
+    const clean = val.replace(/[^0-9.]/g, "");
+    setTempleOfferings((prev) => ({
+      ...prev,
+      [templeId]: {
+        ...(prev[templeId] || {}),
+        [pujaId]: clean,
+      },
+    }));
   };
 
   const togglePuja = (pujaId: string) => {
@@ -338,17 +407,15 @@ export const PanditApplicationWizardScreen: React.FC = () => {
     } else {
       setSelectedPujaIds([...selectedPujaIds, pujaId]);
       const ritual = availablePujas.find((p) => p.id === pujaId);
-      const allowed = ritual?.allowed_modes || ["home", "temple", "remote"];
+      const allowed = ritual?.allowed_modes || ["home", "remote"];
       setPujaPrices((prev) => {
         if (prev[pujaId]) return prev;
         return {
           ...prev,
           [pujaId]: {
             home: "",
-            temple: "",
             remote: "",
             homeEnabled: allowed.includes("home"),
-            templeEnabled: allowed.includes("temple"),
             remoteEnabled: allowed.includes("remote"),
           },
         };
@@ -356,28 +423,292 @@ export const PanditApplicationWizardScreen: React.FC = () => {
     }
   };
 
-  const handleAddSampleDocument = (type: PanditApplicationDocumentType) => {
-    const existingIndex = documents.findIndex((d) => d.document_type === type);
-    const typeLabel = type === "identity_proof" ? "Govt_ID_Proof" : "Vedic_Certificate";
-    const timestamp = Date.now();
-    const newDoc: PanditApplicationDocument = {
-      document_type: type,
-      storage_path: `applications/${user?.id || "temp"}/${type}_${timestamp}_doc.pdf`,
-      original_name: `${typeLabel}_${timestamp}.pdf`,
-      uploaded_at: new Date().toISOString(),
-    };
+  const buildDraftPayload = (docs: PanditApplicationDocument[]): Partial<PanditApplication> => {
+    const finalAddress = getFormattedBaseAddress();
+    const parsedLat = parseFloat(baseLatitude.trim());
+    const parsedLng = parseFloat(baseLongitude.trim());
+    const validLat = isLocationConfirmed && !isNaN(parsedLat) ? parsedLat : null;
+    const validLng = isLocationConfirmed && !isNaN(parsedLng) ? parsedLng : null;
 
-    if (existingIndex >= 0) {
-      const updated = [...documents];
-      updated[existingIndex] = newDoc;
-      setDocuments(updated);
-    } else {
-      setDocuments([...documents, newDoc]);
+    const cleanedTempleOfferings: Record<string, Record<string, number>> = {};
+    if (offersTemplePuja) {
+      selectedTempleIds.forEach((templeId) => {
+        const pujaMap = templeOfferings[templeId];
+        if (pujaMap) {
+          const validPujas: Record<string, number> = {};
+          Object.entries(pujaMap).forEach(([pujaId, priceStr]) => {
+            const num = parseFloat(priceStr?.trim() || "");
+            if (!isNaN(num) && num > 0) {
+              validPujas[pujaId] = num;
+            }
+          });
+          if (Object.keys(validPujas).length > 0) {
+            cleanedTempleOfferings[templeId] = validPujas;
+          }
+        }
+      });
+    }
+
+    const templePujaIds = Object.values(cleanedTempleOfferings).flatMap((pMap) => Object.keys(pMap));
+    const allSelectedPujaIds = Array.from(new Set([...selectedPujaIds, ...templePujaIds]));
+    const finalSelectedTempleIds = offersTemplePuja ? Object.keys(cleanedTempleOfferings) : [];
+
+    return {
+      id: existingAppId || undefined,
+      full_name: fullName,
+      date_of_birth: dob || null,
+      phone,
+      email,
+      bio,
+      years_experience: parseInt(experienceYears, 10) || 0,
+      languages,
+      vedic_tradition: vedicTradition,
+      primary_city: primaryCity,
+      base_address: finalAddress || null,
+      base_latitude: validLat,
+      base_longitude: validLng,
+      service_radius_km: parseFloat(serviceRadiusKm) || 25,
+      selected_puja_ids: allSelectedPujaIds,
+      selected_temple_ids: finalSelectedTempleIds,
+      temple_offerings: cleanedTempleOfferings,
+      puja_prices: getNumericPujaPrices(),
+      kundli_enabled: kundliEnabled,
+      kundli_price: kundliEnabled ? parseFloat(kundliPrice) || null : null,
+      kundli_turnaround_days: kundliEnabled ? parseInt(kundliTurnaroundDays, 10) || 3 : null,
+      documents: docs,
+    };
+  };
+
+  const checkCanModifyDocuments = (): boolean => {
+    if (isLoading || applicationStatus === null) {
+      Alert.alert(
+        "Please Wait",
+        "Application status is currently loading. Please wait a moment before modifying documents."
+      );
+      return false;
+    }
+
+    if (applicationStatus !== "draft" && applicationStatus !== "rejected") {
+      Alert.alert(
+        "Application Locked",
+        "Documents cannot be modified while your application is under administrative review or approved."
+      );
+      return false;
+    }
+
+    if (isSaving || uploadingDocType !== null || isPersistingDocRef.current) {
+      Alert.alert(
+        "Operation in Progress",
+        "Please wait for the current operation to complete before modifying documents."
+      );
+      return false;
+    }
+
+    return true;
+  };
+
+  const handlePickDocument = async (type: PanditApplicationDocumentType) => {
+    if (!user?.id || user.id === "temp") {
+      const authErr = "Authenticated user account is required to upload verification documents. Please log in.";
+      setDocError(authErr);
+      Alert.alert("Authentication Required", authErr);
+      return;
+    }
+
+    if (!checkCanModifyDocuments()) {
+      return;
+    }
+
+    setDocError(null);
+
+    let pickedFile: any = null;
+    try {
+      const [file] = await pick({
+        mode: "open",
+        type: [
+          types.pdf,
+          types.images,
+          "application/pdf",
+          "image/jpeg",
+          "image/png",
+          "image/webp",
+          "image/jpg",
+        ],
+      });
+      pickedFile = file;
+    } catch (err: any) {
+      if (
+        (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) ||
+        err?.code === "OPERATION_CANCELED" ||
+        err?.code === "DOCUMENT_PICKER_CANCELED" ||
+        err?.message?.toLowerCase().includes("cancel")
+      ) {
+        // User cancelled the picker - normal user behavior, not an error
+        return;
+      }
+      const pickErrMsg = err?.message || "Failed to select document from device.";
+      setDocError(pickErrMsg);
+      Alert.alert("Document Selection Failed", pickErrMsg);
+      return;
+    }
+
+    if (!pickedFile || !pickedFile.uri) {
+      return;
+    }
+
+    // Immediate HEIC/HEIF format check: Reject early with actionable guidance
+    const rawFileName = pickedFile.name || "";
+    const rawExtension = (rawFileName.split(".").pop() || "").toLowerCase();
+    if (
+      rawExtension === "heic" ||
+      rawExtension === "heif" ||
+      pickedFile.type === "image/heic" ||
+      pickedFile.type === "image/heif"
+    ) {
+      const heicErr =
+        "HEIC/HEIF photo format is not supported. Please select or convert your document to PDF, JPG, PNG, or WEBP.";
+      setDocError(heicErr);
+      Alert.alert("Unsupported Format", heicErr);
+      return;
+    }
+
+    // Picker file size pre-check: reject oversized files (>10MB) before reading into memory.
+    // Note: We do NOT reject size <= 0 here because Android SAF virtual/cloud files
+    // often report size as 0 or undefined before local download.
+    const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10MB
+    if (typeof pickedFile.size === "number" && pickedFile.size > MAX_DOC_BYTES) {
+      const sizeMb = (pickedFile.size / (1024 * 1024)).toFixed(1);
+      const sizeErr = `Selected document exceeds the 10MB limit (${sizeMb}MB). Please select a smaller file.`;
+      setDocError(sizeErr);
+      Alert.alert("File Too Large", sizeErr);
+      return;
+    }
+
+    // 1. Identify previous document to preserve
+    const currentDocs = documentsRef.current;
+    const existingIndex = currentDocs.findIndex((d) => d.document_type === type);
+    const previousDoc = existingIndex >= 0 ? currentDocs[existingIndex] : null;
+
+    setUploadingDocType(type);
+    isPersistingDocRef.current = true;
+
+    let uploadedDoc: PanditApplicationDocument | null = null;
+    try {
+      // 2. Upload replacement document to Storage
+      uploadedDoc = await panditApplicationService.uploadDocument(user.id, type, {
+        uri: pickedFile.uri,
+        name: pickedFile.name || `${type}.pdf`,
+        type: pickedFile.type || undefined,
+        size: pickedFile.size || undefined,
+      });
+
+      // 3. Construct updated documents array
+      let updatedDocs: PanditApplicationDocument[];
+      if (existingIndex >= 0) {
+        updatedDocs = [...currentDocs];
+        updatedDocs[existingIndex] = uploadedDoc;
+      } else {
+        updatedDocs = [...currentDocs, uploadedDoc];
+      }
+
+      // 4. Persist updated draft using existing draft service and complete application payload
+      const draftPayload = buildDraftPayload(updatedDocs);
+      const saved = await panditApplicationService.saveDraftApplication(user.id, draftPayload);
+      if (saved?.id) {
+        setExistingAppId(saved.id);
+      }
+
+      // 5. Update local state consistently only AFTER successful database persistence
+      documentsRef.current = updatedDocs;
+      setDocuments(updatedDocs);
+      setDocError(null);
+
+      // 6. Only after successful database persistence, delete previous storage object
+      if (
+        previousDoc?.storage_path &&
+        previousDoc.storage_path !== uploadedDoc.storage_path &&
+        previousDoc.storage_path.startsWith(`applications/${user.id}/`)
+      ) {
+        try {
+          await panditApplicationService.deleteDocument(user.id, previousDoc.storage_path);
+        } catch (cleanupErr) {
+          // Retain the new document as authoritative and log orphan cleanup failure safely
+          console.warn("Could not delete replaced document from storage (orphan):", cleanupErr);
+        }
+      }
+    } catch (err: any) {
+      // Failure handling:
+      // If database persistence failed after new upload, clean up newly uploaded object from storage
+      if (uploadedDoc && uploadedDoc.storage_path) {
+        try {
+          await panditApplicationService.deleteDocument(user.id, uploadedDoc.storage_path);
+        } catch (rollbackErr) {
+          console.warn("Failed to clean up unpersisted uploaded document (orphan):", rollbackErr);
+        }
+      }
+
+      const errMsg = err?.message || "Failed to process and save document.";
+      setDocError(errMsg);
+      Alert.alert("Document Update Failed", errMsg);
+    } finally {
+      setUploadingDocType(null);
+      isPersistingDocRef.current = false;
     }
   };
 
-  const handleRemoveDocument = (type: PanditApplicationDocumentType) => {
-    setDocuments(documents.filter((d) => d.document_type !== type));
+  const handleRemoveDocument = async (type: PanditApplicationDocumentType) => {
+    if (!user?.id || user.id === "temp") {
+      Alert.alert("Authentication Required", "Please log in to manage verification documents.");
+      return;
+    }
+
+    if (!checkCanModifyDocuments()) {
+      return;
+    }
+
+    // 1. Identify the document to remove
+    const currentDocs = documentsRef.current;
+    const docToRemove = currentDocs.find((d) => d.document_type === type);
+    if (!docToRemove) return;
+
+    // 2. Construct updated documents array
+    const updatedDocs = currentDocs.filter((d) => d.document_type !== type);
+
+    setUploadingDocType(type);
+    isPersistingDocRef.current = true;
+
+    try {
+      // 3. Persist updated draft successfully using full application payload
+      const draftPayload = buildDraftPayload(updatedDocs);
+      const saved = await panditApplicationService.saveDraftApplication(user.id, draftPayload);
+      if (saved?.id) {
+        setExistingAppId(saved.id);
+      }
+
+      // 4. Update local state only after database persistence succeeds
+      documentsRef.current = updatedDocs;
+      setDocuments(updatedDocs);
+      setDocError(null);
+
+      // 5. Only then delete the removed Storage object
+      if (docToRemove.storage_path && docToRemove.storage_path.startsWith(`applications/${user.id}/`)) {
+        try {
+          await panditApplicationService.deleteDocument(user.id, docToRemove.storage_path);
+        } catch (storageErr) {
+          // If Storage deletion fails after persistence succeeds, document remains removed
+          // from application, report/log orphan cleanup failure safely.
+          console.warn("Document reference removed from database, but storage cleanup failed (orphan):", storageErr);
+        }
+      }
+    } catch (err: any) {
+      // If draft persistence fails, retain original local state and Storage object
+      const errMsg = err?.message || "Failed to remove document from application draft.";
+      setDocError(errMsg);
+      Alert.alert("Removal Failed", `${errMsg} Document was not removed.`);
+    } finally {
+      setUploadingDocType(null);
+      isPersistingDocRef.current = false;
+    }
   };
 
   const handlePickPhoto = async () => {
@@ -755,10 +1086,26 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         Alert.alert("Valid Radius Required", "Please provide a valid service radius between 1 and 500 km.");
         return false;
       }
-      if (selectedPujaIds.length === 0) {
+      const hasAnyHomeRemote = selectedPujaIds.some((id) => {
+        const pricing = pujaPrices[id] || {};
+        return (
+          (pricing.homeEnabled && parseFloat(pricing.home || "0") > 0) ||
+          (pricing.remoteEnabled && parseFloat(pricing.remote || "0") > 0)
+        );
+      });
+
+      const hasAnyTempleSelection =
+        offersTemplePuja &&
+        selectedTempleIds.some((tId) => {
+          const tPujas = templeOfferings[tId] || {};
+          return Object.keys(tPujas).length > 0;
+        });
+
+      if (!hasAnyHomeRemote && !hasAnyTempleSelection && selectedPujaIds.length === 0) {
         Alert.alert("Rituals Required", "Please select at least one sacred Puja ritual you offer.");
         return false;
       }
+
       for (const id of selectedPujaIds) {
         const ritual = availablePujas.find((p) => p.id === id);
         const pricing = pujaPrices[id] || {};
@@ -778,18 +1125,6 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           activeCount++;
         }
 
-        if (pricing.templeEnabled && allowed.includes("temple")) {
-          const num = parseFloat(pricing.temple?.trim() || "");
-          if (isNaN(num) || num <= 0) {
-            Alert.alert(
-              "Price Required",
-              `Please enter a valid Temple Dakshina greater than ₹0 for "${ritual?.name || "selected ritual"}".`
-            );
-            return false;
-          }
-          activeCount++;
-        }
-
         if (pricing.remoteEnabled && allowed.includes("remote")) {
           const num = parseFloat(pricing.remote?.trim() || "");
           if (isNaN(num) || num <= 0) {
@@ -802,12 +1137,56 @@ export const PanditApplicationWizardScreen: React.FC = () => {
           activeCount++;
         }
 
-        if (activeCount === 0) {
+        const isOfferedInTemple =
+          offersTemplePuja &&
+          selectedTempleIds.some((tId) => {
+            const pVal = templeOfferings[tId]?.[id];
+            return pVal !== undefined && parseFloat(pVal) > 0;
+          });
+
+        if (activeCount === 0 && !isOfferedInTemple) {
           Alert.alert(
             "Service Mode Required",
-            `Please configure at least one service format (Home, Temple, or Remote) with a valid Dakshina fee (> ₹0) for "${ritual?.name || "selected ritual"}".`
+            `Please configure at least one service format (Home or Online) with a valid Dakshina fee (> ₹0) for "${ritual?.name || "selected ritual"}".`
           );
           return false;
+        }
+      }
+
+      if (offersTemplePuja) {
+        if (selectedTempleIds.length === 0) {
+          Alert.alert(
+            "Temple Required",
+            "Please select at least one consecrated temple where you offer services, or select 'No' if you only offer Home/Online services."
+          );
+          return false;
+        }
+
+        for (const tId of selectedTempleIds) {
+          const temple = activeTemples.find((t) => t.id === tId);
+          const tPujas = templeOfferings[tId] || {};
+          const offeredPujaIds = Object.keys(tPujas);
+
+          if (offeredPujaIds.length === 0) {
+            Alert.alert(
+              "Temple Puja Required",
+              `Please select at least one ritual you offer at "${temple?.name || "the selected temple"}".`
+            );
+            return false;
+          }
+
+          for (const pId of offeredPujaIds) {
+            const ritual = availablePujas.find((p) => p.id === pId);
+            const val = tPujas[pId]?.trim() || "";
+            const num = parseFloat(val);
+            if (isNaN(num) || num <= 0) {
+              Alert.alert(
+                "Price Required",
+                `Please enter a valid Temple Dakshina greater than ₹0 for "${ritual?.name || "selected ritual"}" at "${temple?.name || "the selected temple"}".`
+              );
+              return false;
+            }
+          }
         }
       }
       if (kundliEnabled) {
@@ -857,10 +1236,6 @@ export const PanditApplicationWizardScreen: React.FC = () => {
         const num = parseFloat(pricing.home?.trim() || "");
         if (!isNaN(num) && num > 0) modeObj.home = num;
       }
-      if (pricing.templeEnabled && allowed.includes("temple")) {
-        const num = parseFloat(pricing.temple?.trim() || "");
-        if (!isNaN(num) && num > 0) modeObj.temple = num;
-      }
       if (pricing.remoteEnabled && allowed.includes("remote")) {
         const num = parseFloat(pricing.remote?.trim() || "");
         if (!isNaN(num) && num > 0) modeObj.remote = num;
@@ -872,39 +1247,18 @@ export const PanditApplicationWizardScreen: React.FC = () => {
   };
 
   const handleSaveDraft = async () => {
+    if (uploadingDocType !== null || isPersistingDocRef.current) {
+      Alert.alert("Upload in Progress", "Please wait for document upload to finish before saving draft.");
+      return;
+    }
     if (!user?.id) return;
     try {
       setIsSaving(true);
-      const finalAddress = getFormattedBaseAddress();
-      const parsedLat = parseFloat(baseLatitude.trim());
-      const parsedLng = parseFloat(baseLongitude.trim());
-      const validLat = isLocationConfirmed && !isNaN(parsedLat) ? parsedLat : null;
-      const validLng = isLocationConfirmed && !isNaN(parsedLng) ? parsedLng : null;
-
-      const saved = await panditApplicationService.saveDraftApplication(user.id, {
-        id: existingAppId || undefined,
-        full_name: fullName,
-        date_of_birth: dob || null,
-        phone,
-        email,
-        bio,
-        years_experience: parseInt(experienceYears, 10) || 0,
-        languages,
-        vedic_tradition: vedicTradition,
-        primary_city: primaryCity,
-        base_address: finalAddress || null,
-        base_latitude: validLat,
-        base_longitude: validLng,
-        service_radius_km: parseFloat(serviceRadiusKm) || 25,
-        selected_puja_ids: selectedPujaIds,
-        selected_temple_ids: selectedTempleIds,
-        puja_prices: getNumericPujaPrices(),
-        kundli_enabled: kundliEnabled,
-        kundli_price: kundliEnabled ? parseFloat(kundliPrice) || null : null,
-        kundli_turnaround_days: kundliEnabled ? parseInt(kundliTurnaroundDays, 10) || 3 : null,
-        documents,
-      });
-      setExistingAppId(saved.id);
+      const payload = buildDraftPayload(documentsRef.current);
+      const saved = await panditApplicationService.saveDraftApplication(user.id, payload);
+      if (saved?.id) {
+        setExistingAppId(saved.id);
+      }
       Alert.alert("Draft Saved", "Your application draft has been saved securely.");
     } catch (err: any) {
       Alert.alert("Error Saving Draft", err?.message || "Could not save draft.");
@@ -914,6 +1268,10 @@ export const PanditApplicationWizardScreen: React.FC = () => {
   };
 
   const handleNext = () => {
+    if (uploadingDocType !== null || isPersistingDocRef.current) {
+      Alert.alert("Upload in Progress", "Please wait for document upload to finish before proceeding.");
+      return;
+    }
     if (validateStep(currentStep)) {
       if (currentStep < 5) {
         setCurrentStep(currentStep + 1);
@@ -928,6 +1286,10 @@ export const PanditApplicationWizardScreen: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    if (uploadingDocType !== null || isPersistingDocRef.current) {
+      Alert.alert("Upload in Progress", "Please wait for document upload to finish before submitting.");
+      return;
+    }
     if (!validateStep(3)) {
       setCurrentStep(3);
       return;
@@ -948,36 +1310,13 @@ export const PanditApplicationWizardScreen: React.FC = () => {
 
     try {
       setIsSaving(true);
-      const finalAddress = getFormattedBaseAddress();
-      const parsedLat = parseFloat(baseLatitude.trim());
-      const parsedLng = parseFloat(baseLongitude.trim());
-      const validLat = isLocationConfirmed && !isNaN(parsedLat) ? parsedLat : null;
-      const validLng = isLocationConfirmed && !isNaN(parsedLng) ? parsedLng : null;
 
-      // 1. Ensure draft is saved
-      const saved = await panditApplicationService.saveDraftApplication(user.id, {
-        id: existingAppId || undefined,
-        full_name: fullName,
-        date_of_birth: dob || null,
-        phone,
-        email,
-        bio,
-        years_experience: parseInt(experienceYears, 10) || 0,
-        languages,
-        vedic_tradition: vedicTradition,
-        primary_city: primaryCity,
-        base_address: finalAddress || null,
-        base_latitude: validLat,
-        base_longitude: validLng,
-        service_radius_km: parseFloat(serviceRadiusKm) || 25,
-        selected_puja_ids: selectedPujaIds,
-        selected_temple_ids: selectedTempleIds,
-        puja_prices: getNumericPujaPrices(),
-        kundli_enabled: kundliEnabled,
-        kundli_price: kundliEnabled ? parseFloat(kundliPrice) || null : null,
-        kundli_turnaround_days: kundliEnabled ? parseInt(kundliTurnaroundDays, 10) || 3 : null,
-        documents,
-      });
+      // 1. Ensure draft is saved using latest document references
+      const payload = buildDraftPayload(documentsRef.current);
+      const saved = await panditApplicationService.saveDraftApplication(user.id, payload);
+      if (saved?.id) {
+        setExistingAppId(saved.id);
+      }
 
       // 2. Authoritative submission RPC
       await panditApplicationService.submitApplication(saved.id);
@@ -1048,12 +1387,12 @@ export const PanditApplicationWizardScreen: React.FC = () => {
                 {step === 1
                   ? "Identity"
                   : step === 2
-                  ? "Experience"
-                  : step === 3
-                  ? "Coverage"
-                  : step === 4
-                  ? "Documents"
-                  : "Review"}
+                    ? "Experience"
+                    : step === 3
+                      ? "Coverage"
+                      : step === 4
+                        ? "Documents"
+                        : "Review"}
               </Text>
             </View>
           );
@@ -1765,46 +2104,6 @@ export const PanditApplicationWizardScreen: React.FC = () => {
                         </View>
                       )}
 
-                      {puja.allowed_modes.includes("temple") && (
-                        <View style={styles.wizardModeBlock}>
-                          <View style={styles.wizardModeToggleRow}>
-                            <TouchableOpacity
-                              style={styles.wizardModeCheck}
-                              activeOpacity={0.7}
-                              onPress={() => {
-                                setPujaPrices((prev) => ({
-                                  ...prev,
-                                  [puja.id]: {
-                                    ...prev[puja.id],
-                                    templeEnabled: !(prev[puja.id]?.templeEnabled),
-                                  },
-                                }));
-                              }}
-                            >
-                              <View style={[styles.checkbox, pujaPrices[puja.id]?.templeEnabled && styles.checkboxSelected]}>
-                                {pujaPrices[puja.id]?.templeEnabled && <Text variant="caption" color={colors.surface}>✓</Text>}
-                              </View>
-                              <Text variant="captionMedium" style={styles.wizardModeLabel}>🏛️ Temple Service</Text>
-                            </TouchableOpacity>
-                          </View>
-                          {pujaPrices[puja.id]?.templeEnabled && (
-                            <Input
-                              value={pujaPrices[puja.id]?.temple || ""}
-                              onChangeText={(val) => {
-                                const clean = val.replace(/[^0-9.]/g, "");
-                                setPujaPrices((prev) => ({
-                                  ...prev,
-                                  [puja.id]: { ...prev[puja.id], temple: clean },
-                                }));
-                              }}
-                              placeholder="Temple Dakshina e.g. 3500"
-                              keyboardType="numeric"
-                              style={styles.wizardModeInput}
-                            />
-                          )}
-                        </View>
-                      )}
-
                       {puja.allowed_modes.includes("remote") && (
                         <View style={styles.wizardModeBlock}>
                           <View style={styles.wizardModeToggleRow}>
@@ -1893,121 +2192,295 @@ export const PanditApplicationWizardScreen: React.FC = () => {
             )}
           </View>
 
-          {/* Temples I Serve At Section (For Temple Puja Enablement) */}
-          <View style={{ marginTop: spacing.lg }}>
-            <Text variant="bodyMedium" style={{ fontWeight: "700" }}>
-              Temples I Serve At (Optional for Temple Puja)
-            </Text>
-            <Text variant="caption" color={colors.textSecondary} style={{ marginBottom: spacing.sm }}>
-              Select consecrated temples from the directory where you can perform Temple Puja rituals.
-            </Text>
-            {activeTemples.map((temple) => {
-              const isSelected = selectedTempleIds.includes(temple.id);
-              return (
+          {/* Section B — Dedicated Temple Puja Services Section */}
+          <View style={styles.templeSectionCard}>
+            <View style={styles.templeQuestionHeader}>
+              <Text variant="bodyMedium" style={{ fontWeight: "700" }}>
+                Temple Puja Services
+              </Text>
+              <Text variant="caption" color={colors.textSecondary} style={{ marginTop: 2 }}>
+                Do you offer Puja services at consecrated temples?
+              </Text>
+
+              {/* Yes / No Toggle Group */}
+              <View style={styles.toggleButtonGroup}>
                 <TouchableOpacity
-                  key={temple.id}
-                  style={[
-                    styles.pujaItem,
-                    isSelected && styles.pujaItemSelected,
-                  ]}
-                  activeOpacity={0.7}
-                  onPress={() => toggleTemple(temple.id)}
+                  testID="temple-puja-toggle-no"
+                  style={[styles.toggleBtn, !offersTemplePuja && styles.toggleBtnActive]}
+                  onPress={() => handleToggleOffersTemplePuja(false)}
+                  activeOpacity={0.8}
                 >
-                  <View style={styles.pujaTopRow}>
-                    <View style={styles.pujaInfo}>
-                      <Text variant="bodyMedium" style={{ fontWeight: isSelected ? "700" : "500" }}>
-                        {temple.name}
-                      </Text>
-                      <Text variant="caption" color={colors.textSecondary}>
-                        {temple.address ? `${temple.address}, ` : ""}{temple.city}
-                      </Text>
-                    </View>
-                    <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
-                      {isSelected && <Text variant="caption" color={colors.surface}>✓</Text>}
-                    </View>
-                  </View>
+                  <Text
+                    variant="captionMedium"
+                    color={!offersTemplePuja ? colors.surface : colors.textSecondary}
+                    style={{ fontWeight: !offersTemplePuja ? "700" : "500" }}
+                  >
+                    No, Only Home / Online
+                  </Text>
                 </TouchableOpacity>
-              );
-            })}
+                <TouchableOpacity
+                  testID="temple-puja-toggle-yes"
+                  style={[styles.toggleBtn, offersTemplePuja && styles.toggleBtnActive]}
+                  onPress={() => handleToggleOffersTemplePuja(true)}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    variant="captionMedium"
+                    color={offersTemplePuja ? colors.surface : colors.textSecondary}
+                    style={{ fontWeight: offersTemplePuja ? "700" : "500" }}
+                  >
+                    Yes, I Serve at Temples
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* When Yes: Active Temples Directory and Temple-Wise Puja Pricing */}
+            {offersTemplePuja && (
+              <View style={styles.templeDirectorySection}>
+                <Text variant="bodyMedium" style={{ fontWeight: "700", marginTop: spacing.sm }}>
+                  Select Consecrated Temples
+                </Text>
+                <Text variant="caption" color={colors.textSecondary} style={{ marginBottom: spacing.sm }}>
+                  Select the temples where you serve and configure the specific rituals and Dakshina for each temple.
+                </Text>
+
+                {activeTemples.map((temple) => {
+                  const isSelected = selectedTempleIds.includes(temple.id);
+                  const templePujas = availablePujas.filter((p) => p.allowed_modes?.includes("temple"));
+                  const currentOfferings = templeOfferings[temple.id] || {};
+
+                  return (
+                    <View
+                      key={temple.id}
+                      style={[
+                        styles.templeCardContainer,
+                        isSelected && styles.templeCardContainerSelected,
+                      ]}
+                    >
+                      <TouchableOpacity
+                        style={styles.templeHeaderRow}
+                        activeOpacity={0.7}
+                        onPress={() => toggleTemple(temple.id)}
+                        testID={`temple-select-${temple.id}`}
+                      >
+                        <View style={styles.pujaInfo}>
+                          <Text variant="bodyMedium" style={{ fontWeight: isSelected ? "700" : "500" }}>
+                            {temple.name}
+                          </Text>
+                          <Text variant="caption" color={colors.textSecondary}>
+                            {temple.address ? `${temple.address}, ` : ""}{temple.city}
+                          </Text>
+                        </View>
+                        <View style={[styles.checkbox, isSelected && styles.checkboxSelected]}>
+                          {isSelected && <Text variant="caption" color={colors.surface}>✓</Text>}
+                        </View>
+                      </TouchableOpacity>
+
+                      {isSelected && (
+                        <View style={styles.templeOfferingsBody}>
+                          <Text variant="captionMedium" style={styles.templeOfferingsHeading}>
+                            Rituals Offered at {temple.name}:
+                          </Text>
+                          {templePujas.length === 0 ? (
+                            <Text variant="caption" color={colors.textSecondary}>
+                              No temple-eligible rituals available in catalog.
+                            </Text>
+                          ) : (
+                            templePujas.map((p) => {
+                              const isPujaOffered = currentOfferings[p.id] !== undefined;
+                              const priceVal = currentOfferings[p.id] || "";
+
+                              return (
+                                <View key={p.id} style={styles.templePujaItemWrap}>
+                                  <TouchableOpacity
+                                    style={styles.templePujaCheckRow}
+                                    activeOpacity={0.7}
+                                    onPress={() => toggleTemplePuja(temple.id, p.id)}
+                                    testID={`temple-${temple.id}-puja-${p.id}`}
+                                  >
+                                    <View style={[styles.checkbox, isPujaOffered && styles.checkboxSelected]}>
+                                      {isPujaOffered && <Text variant="caption" color={colors.surface}>✓</Text>}
+                                    </View>
+                                    <Text variant="captionMedium" style={{ flex: 1, marginLeft: spacing.xs }}>
+                                      {p.name}
+                                    </Text>
+                                  </TouchableOpacity>
+
+                                  {isPujaOffered && (
+                                    <View style={styles.templePujaPriceWrap}>
+                                      <Text variant="caption" color={colors.textSecondary} style={{ marginBottom: 2 }}>
+                                        Dakshina (₹) at {temple.name} *
+                                      </Text>
+                                      <Input
+                                        testID={`temple-${temple.id}-puja-price-${p.id}`}
+                                        value={priceVal}
+                                        onChangeText={(val) => handleTemplePujaPriceChange(temple.id, p.id, val)}
+                                        placeholder="e.g. 2100"
+                                        keyboardType="numeric"
+                                        style={styles.wizardModeInput}
+                                      />
+                                    </View>
+                                  )}
+                                </View>
+                              );
+                            })
+                          )}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         </Card>
       )}
 
       {/* Step 4: Verification Documents */}
-      {currentStep === 4 && (
-        <Card style={[styles.formCard, { backgroundColor: themeColors.surfaceCard, borderColor: isDark ? "rgba(255, 255, 255, 0.1)" : colors.borderLight }]}>
-          <Text variant="h3" style={styles.stepHeading}>
-            Step 4: Verification Documents
-          </Text>
-          <Text variant="caption" color={colors.textSecondary} style={styles.stepSubheading}>
-            Upload your Government ID proof and Vedic qualification or Gurukul certificate.
-          </Text>
+      {currentStep === 4 && (() => {
+        const isLocked = !applicationStatus || (applicationStatus !== "draft" && applicationStatus !== "rejected");
+        const isDocActionDisabled = isLocked || uploadingDocType !== null || isSaving;
 
-          {/* Doc 1: Identity Proof */}
-          <View style={styles.docSection}>
-            <View style={styles.docHeader}>
-              <Text variant="bodyMedium">1. Government Identity Proof *</Text>
-              <Text variant="caption" color={colors.textSecondary}>
-                Aadhaar, Voter ID, Passport, or PAN
-              </Text>
+        return (
+          <Card style={[styles.formCard, { backgroundColor: themeColors.surfaceCard, borderColor: isDark ? "rgba(255, 255, 255, 0.1)" : colors.borderLight }]}>
+            <Text variant="h3" style={styles.stepHeading}>
+              Step 4: Verification Documents
+            </Text>
+            <Text variant="caption" color={colors.textSecondary} style={styles.stepSubheading}>
+              Upload your Government ID proof and Vedic qualification or Gurukul certificate. Supported formats: PDF, JPG, PNG, WEBP (Max 10MB). Note: HEIC/HEIF photos are not supported.
+            </Text>
+
+            {isLocked ? (
+              <View style={[styles.docErrorBox, { backgroundColor: colors.surface, borderColor: colors.borderLight }]}>
+                <Text variant="caption" color={colors.textSecondary}>
+                  Application Status: {applicationStatus ? applicationStatus.toUpperCase() : "LOADING..."}. Document modifications are disabled.
+                </Text>
+              </View>
+            ) : null}
+
+            {docError ? (
+              <View style={styles.docErrorBox}>
+                <Text variant="caption" color={colors.error}>
+                  {docError}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Doc 1: Identity Proof */}
+            <View style={styles.docSection}>
+              <View style={styles.docHeader}>
+                <Text variant="bodyMedium">1. Government Identity Proof *</Text>
+                <Text variant="caption" color={colors.textSecondary}>
+                  Aadhaar, Voter ID, Passport, or PAN (PDF, JPG, PNG, WEBP - Max 10MB)
+                </Text>
+              </View>
+
+              {documents.some((d) => d.document_type === "identity_proof") ? (
+                <View style={styles.uploadedDocBadge}>
+                  <View style={styles.uploadedDocTextContainer}>
+                    <Text variant="caption" color={colors.primary} numberOfLines={1} ellipsizeMode="middle">
+                      Attached: {documents.find((d) => d.document_type === "identity_proof")?.original_name}
+                    </Text>
+                  </View>
+                  <View style={styles.docActionsRow}>
+                    <TouchableOpacity
+                      onPress={() => handlePickDocument("identity_proof")}
+                      disabled={isDocActionDisabled}
+                      style={styles.docActionReplace}
+                    >
+                      <Text
+                        variant="caption"
+                        color={isDocActionDisabled ? colors.textSecondary : colors.primary}
+                        style={styles.replaceText}
+                      >
+                        {uploadingDocType === "identity_proof" ? "Replacing..." : "Replace"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handleRemoveDocument("identity_proof")}
+                      disabled={isDocActionDisabled}
+                    >
+                      <Text
+                        variant="caption"
+                        color={isDocActionDisabled ? colors.textSecondary : colors.error}
+                        style={styles.removeText}
+                      >
+                        Remove
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <Button
+                  title={uploadingDocType === "identity_proof" ? "Uploading Document..." : "Attach Identity Proof Document"}
+                  variant="outline"
+                  size="sm"
+                  loading={uploadingDocType === "identity_proof"}
+                  disabled={isDocActionDisabled}
+                  onPress={() => handlePickDocument("identity_proof")}
+                />
+              )}
             </View>
 
-            {documents.some((d) => d.document_type === "identity_proof") ? (
-              <View style={styles.uploadedDocBadge}>
-                <Text variant="caption" color={colors.primary}>
-                  Attached: {documents.find((d) => d.document_type === "identity_proof")?.original_name}
+            {/* Doc 2: Vedic Qualification */}
+            <View style={styles.docSection}>
+              <View style={styles.docHeader}>
+                <Text variant="bodyMedium">2. Vedic Qualification Certificate *</Text>
+                <Text variant="caption" color={colors.textSecondary}>
+                  Degree, Gurukul Diksha certificate, or Sampradaya letter (PDF, JPG, PNG, WEBP - Max 10MB)
                 </Text>
-                <TouchableOpacity
-                  onPress={() => handleRemoveDocument("identity_proof")}
-                >
-                  <Text variant="caption" color={colors.error} style={styles.removeText}>
-                    Remove
-                  </Text>
-                </TouchableOpacity>
               </View>
-            ) : (
-              <Button
-                title="Attach Identity Proof Document"
-                variant="outline"
-                size="sm"
-                onPress={() => handleAddSampleDocument("identity_proof")}
-              />
-            )}
-          </View>
 
-          {/* Doc 2: Vedic Qualification */}
-          <View style={styles.docSection}>
-            <View style={styles.docHeader}>
-              <Text variant="bodyMedium">2. Vedic Qualification Certificate *</Text>
-              <Text variant="caption" color={colors.textSecondary}>
-                Degree, Gurukul Diksha certificate, or Sampradaya letter
-              </Text>
+              {documents.some((d) => d.document_type === "vedic_qualification") ? (
+                <View style={styles.uploadedDocBadge}>
+                  <View style={styles.uploadedDocTextContainer}>
+                    <Text variant="caption" color={colors.primary} numberOfLines={1} ellipsizeMode="middle">
+                      Attached: {documents.find((d) => d.document_type === "vedic_qualification")?.original_name}
+                    </Text>
+                  </View>
+                  <View style={styles.docActionsRow}>
+                    <TouchableOpacity
+                      onPress={() => handlePickDocument("vedic_qualification")}
+                      disabled={isDocActionDisabled}
+                      style={styles.docActionReplace}
+                    >
+                      <Text
+                        variant="caption"
+                        color={isDocActionDisabled ? colors.textSecondary : colors.primary}
+                        style={styles.replaceText}
+                      >
+                        {uploadingDocType === "vedic_qualification" ? "Replacing..." : "Replace"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handleRemoveDocument("vedic_qualification")}
+                      disabled={isDocActionDisabled}
+                    >
+                      <Text
+                        variant="caption"
+                        color={isDocActionDisabled ? colors.textSecondary : colors.error}
+                        style={styles.removeText}
+                      >
+                        Remove
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <Button
+                  title={uploadingDocType === "vedic_qualification" ? "Uploading Document..." : "Attach Vedic Certificate Document"}
+                  variant="outline"
+                  size="sm"
+                  loading={uploadingDocType === "vedic_qualification"}
+                  disabled={isDocActionDisabled}
+                  onPress={() => handlePickDocument("vedic_qualification")}
+                />
+              )}
             </View>
-
-            {documents.some((d) => d.document_type === "vedic_qualification") ? (
-              <View style={styles.uploadedDocBadge}>
-                <Text variant="caption" color={colors.primary}>
-                  Attached: {documents.find((d) => d.document_type === "vedic_qualification")?.original_name}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => handleRemoveDocument("vedic_qualification")}
-                >
-                  <Text variant="caption" color={colors.error} style={styles.removeText}>
-                    Remove
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <Button
-                title="Attach Vedic Certificate Document"
-                variant="outline"
-                size="sm"
-                onPress={() => handleAddSampleDocument("vedic_qualification")}
-              />
-            )}
-          </View>
-        </Card>
-      )}
+          </Card>
+        );
+      })()}
 
       {/* Step 5: Final Review & Affirmation */}
       {currentStep === 5 && (
@@ -2059,7 +2532,7 @@ export const PanditApplicationWizardScreen: React.FC = () => {
               <Text variant="bodyMedium">{serviceRadiusKm} km</Text>
             </View>
             <View style={styles.summaryRow}>
-              <Text variant="caption" color={colors.textSecondary}>Pujas Offered:</Text>
+              <Text variant="caption" color={colors.textSecondary}>Home & Online Pujas:</Text>
               <Text variant="bodyMedium">{selectedPujaIds.length} Rituals</Text>
             </View>
             {selectedPujaIds.map((id) => {
@@ -2078,14 +2551,6 @@ export const PanditApplicationWizardScreen: React.FC = () => {
                         - Home: {pricing.homeEnabled && pricing.home ? `₹${pricing.home}` : "Not Offered"}
                       </Text>
                     )}
-                    {allowed.includes("temple") && (
-                      <Text
-                        variant="caption"
-                        color={pricing.templeEnabled && pricing.temple ? colors.primary : colors.textTertiary}
-                      >
-                        - Temple: {pricing.templeEnabled && pricing.temple ? `₹${pricing.temple}` : "Not Offered"}
-                      </Text>
-                    )}
                     {allowed.includes("remote") && (
                       <Text
                         variant="caption"
@@ -2098,6 +2563,46 @@ export const PanditApplicationWizardScreen: React.FC = () => {
                 </View>
               );
             })}
+
+            <View style={[styles.summaryRow, { marginTop: spacing.xs }]}>
+              <Text variant="caption" color={colors.textSecondary}>Temple Puja Services:</Text>
+              <Text variant="bodyMedium">
+                {offersTemplePuja && selectedTempleIds.length > 0
+                  ? `${selectedTempleIds.length} Consecrated Temples`
+                  : "Not Offered"}
+              </Text>
+            </View>
+            {offersTemplePuja &&
+              selectedTempleIds.map((templeId) => {
+                const temple = activeTemples.find((t) => t.id === templeId);
+                const tPujas = templeOfferings[templeId] || {};
+                const entries = Object.entries(tPujas).filter(([_, pr]) => {
+                  const n = parseFloat(pr);
+                  return !isNaN(n) && n > 0;
+                });
+
+                return (
+                  <View key={templeId} style={styles.reviewPujaCard}>
+                    <Text variant="captionMedium" style={styles.reviewPujaTitle}>
+                      🏛️ {temple?.name || "Temple"} ({temple?.city})
+                    </Text>
+                    <View style={styles.reviewModesList}>
+                      {entries.length === 0 ? (
+                        <Text variant="caption" color={colors.textTertiary}>- No rituals configured</Text>
+                      ) : (
+                        entries.map(([pId, price]) => {
+                          const ritual = availablePujas.find((p) => p.id === pId);
+                          return (
+                            <Text key={pId} variant="caption" color={colors.primary}>
+                              - {ritual?.name || "Ritual"}: ₹{price}
+                            </Text>
+                          );
+                        })
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
             <View style={styles.summaryRow}>
               <Text variant="caption" color={colors.textSecondary}>Kundli Offering:</Text>
               <Text variant="bodyMedium">
@@ -2406,6 +2911,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
+  docErrorBox: {
+    padding: spacing.xs,
+    backgroundColor: "rgba(239, 68, 68, 0.1)",
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderColor: "rgba(239, 68, 68, 0.2)",
+    marginBottom: spacing.sm,
+  },
   docSection: {
     marginBottom: spacing.md,
     padding: spacing.sm,
@@ -2425,7 +2938,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryLight,
     borderRadius: radius.xs,
   },
+  uploadedDocTextContainer: {
+    flex: 1,
+    marginRight: spacing.xs,
+  },
+  docActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  docActionReplace: {
+    marginRight: spacing.sm,
+  },
   removeText: {
+    fontWeight: "600",
+  },
+  replaceText: {
     fontWeight: "600",
   },
   summarySection: {
@@ -2739,5 +3266,82 @@ const styles = StyleSheet.create({
   deleteVideoButton: {
     padding: spacing.xs,
     marginLeft: spacing.xs,
+  },
+  templeSectionCard: {
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.xs,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  templeQuestionHeader: {
+    marginBottom: spacing.xs,
+  },
+  toggleButtonGroup: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  toggleBtn: {
+    flex: 1,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  toggleBtnActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  templeDirectorySection: {
+    marginTop: spacing.md,
+  },
+  templeCardContainer: {
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.background,
+  },
+  templeCardContainerSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  templeHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  templeOfferingsBody: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+  },
+  templeOfferingsHeading: {
+    marginBottom: spacing.xs,
+    fontSize: 13,
+  },
+  templePujaItemWrap: {
+    marginTop: spacing.xs,
+    padding: spacing.xs,
+    backgroundColor: colors.background,
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  templePujaCheckRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  templePujaPriceWrap: {
+    marginTop: spacing.xs,
+    paddingLeft: spacing.lg,
   },
 });

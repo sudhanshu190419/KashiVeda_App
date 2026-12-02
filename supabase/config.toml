@@ -441,5 +441,8 @@ verify_jwt = false
 [functions.close-expired-live-sessions]
 verify_jwt = false
 
+[functions.dispatch-push-notifications]
+verify_jwt = false
+
 [functions.finalize-pandit-video]
 verify_jwt = true

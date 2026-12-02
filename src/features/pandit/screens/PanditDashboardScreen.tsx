@@ -50,14 +50,28 @@ export const PanditDashboardScreen: React.FC = () => {
     >
       {/* Sacred Sanctum Banner & Pandit Ji Blessing */}
       <View style={styles.header}>
-        <View style={[styles.sacredTopPill, { backgroundColor: isDark ? "rgba(224, 86, 36, 0.15)" : "#FEF3EB" }]}>
-          <Text
-            variant="captionMedium"
-            color={colors.primary}
-            style={{ lineHeight: getDevanagariLineHeight(13) }}
+        <View style={styles.headerTopRow}>
+          <View style={[styles.sacredTopPill, { backgroundColor: isDark ? "rgba(224, 86, 36, 0.15)" : "#FEF3EB" }]}>
+            <Text
+              variant="captionMedium"
+              color={colors.primary}
+              style={{ lineHeight: getDevanagariLineHeight(13) }}
+            >
+              ॥ पण्डित सेवा कक्ष • काशी ॥
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[
+              styles.notificationsButton,
+              { borderColor: themeColors.borderDefault, backgroundColor: themeColors.surfaceCard },
+            ]}
+            onPress={() => navigation.navigate("PanditNotifications")}
+            accessibilityRole="button"
+            accessibilityLabel="Notifications"
+            testID="pandit-notifications-button"
           >
-            ॥ पण्डित सेवा कक्ष • काशी ॥
-          </Text>
+            <Text style={styles.notificationsIcon}>🔔</Text>
+          </TouchableOpacity>
         </View>
         <Text variant="h1" color={themeColors.textPrimary} style={styles.greetingTitle}>
           {`Pranam, ${summary?.pandit?.display_name || "Pandit Ji"}`}
@@ -331,6 +345,29 @@ export const PanditDashboardScreen: React.FC = () => {
                 borderColor: themeColors.borderDefault,
               },
             ]}
+            onPress={() => navigation.navigate("PanditTemples")}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="My Temples"
+            testID="pandit-dashboard-my-temples-card"
+          >
+            <Text style={styles.actionIcon}>🏛️</Text>
+            <Text variant="bodyMedium" color={themeColors.textPrimary} style={styles.actionTitle}>
+              My Temples
+            </Text>
+            <Text variant="caption" color={themeColors.textMuted}>
+              Manage consecrated temple affiliations and ritual Dakshina
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.actionCard,
+              {
+                backgroundColor: themeColors.surfaceCard,
+                borderColor: themeColors.borderDefault,
+              },
+            ]}
             onPress={() => navigation.navigate("PanditEarnings")}
             activeOpacity={0.7}
             accessibilityRole="button"
@@ -375,6 +412,23 @@ export const PanditDashboardScreen: React.FC = () => {
 const styles = StyleSheet.create({
   header: {
     marginVertical: 12,
+  },
+  headerTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+  },
+  notificationsButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 12,
+  },
+  notificationsIcon: {
+    fontSize: 18,
   },
   sacredTopPill: {
     alignSelf: "flex-start",

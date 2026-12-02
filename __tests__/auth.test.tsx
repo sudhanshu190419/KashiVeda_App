@@ -16,17 +16,24 @@ import { AppState } from "react-native";
 const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 
-jest.mock("@react-navigation/native", () => ({
-  NavigationContainer: ({ children }: any) => children,
-  useNavigation: () => ({
-    navigate: mockNavigate,
-    goBack: mockGoBack,
-  }),
-  useRoute: () => ({
-    params: {},
-  }),
-  useFocusEffect: (cb: any) => cb(),
-}));
+jest.mock("@react-navigation/native", () => {
+  const ReactModule = require("react");
+  return {
+    NavigationContainer: ({ children }: any) => children,
+    useNavigation: () => ({
+      navigate: mockNavigate,
+      goBack: mockGoBack,
+    }),
+    useRoute: () => ({
+      params: {},
+    }),
+    useFocusEffect: (cb: any) => {
+      ReactModule.useEffect(() => {
+        return cb();
+      }, [cb]);
+    },
+  };
+});
 
 jest.mock("@react-navigation/native-stack", () => ({
   createNativeStackNavigator: () => ({

@@ -73,8 +73,9 @@ export type CustomerStackParamList = {
   KundliDetail: { orderId: string };
   FreeKundliWizard: undefined;
   FreeKundliResult: { kundliData: any };
+  DailyHoroscope: { initialRashiId?: number } | undefined;
   Astrology: undefined;
-  AstrologyPlanDetail: { planId: string };
+  AstrologyPlanDetail: { planId: string; returnTo?: "DailyHoroscope" | "Astrology" };
   AstrologyPayment: {
     subscriptionId: string;
     paymentOrderId: string;
@@ -83,6 +84,7 @@ export type CustomerStackParamList = {
     amount: number;
     currency: string;
     durationDays: number;
+    returnTo?: "DailyHoroscope" | "Astrology";
   };
   AstrologySubscription: undefined;
   AstrologyContent: undefined;
@@ -102,6 +104,8 @@ export type CustomerStackParamList = {
   };
   SavedAddresses: undefined;
   KundliProfiles: undefined;
+  Notifications: undefined;
+  NotificationSettings: undefined;
 };
 
 export type PanditTabParamList = {
@@ -129,6 +133,8 @@ export type PanditStackParamList = {
   PanditServiceLocation: undefined;
   PanditPayoutSetup: undefined;
   PanditTemples: undefined;
+  PanditNotifications: undefined;
+  PanditNotificationSettings: undefined;
 };
 
 export type RootStackParamList = {
